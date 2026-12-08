@@ -215,14 +215,14 @@ fun ChartsScreen(
                         .asPaddingValues(),
                 ) {
                     chartsPage?.sections?.filter { it.title != "Top music videos" }?.forEach { section ->
-                        val sectionTitle = when (section.title) {
-                            "Trending" -> stringResource(R.string.trending)
-                            else -> section.title.ifEmpty { stringResource(R.string.charts) }
-                        }
                         val sectionSongs = section.items.filterIsInstance<SongItem>().distinctBy { it.id }
 
                         if (isDesktop) {
                             item(key = "desktop_section_${section.title}") {
+                                val sectionTitle = when (section.title) {
+                                    "Trending" -> stringResource(R.string.trending)
+                                    else -> section.title.ifEmpty { stringResource(R.string.charts) }
+                                }
                                 DesktopHorizontalGridShelf(
                                     title = sectionTitle,
                                     rows = 4,
@@ -290,7 +290,10 @@ fun ChartsScreen(
                         } else {
                             item(key = "section_title_${section.title}") {
                                 NavigationTitle(
-                                    title = sectionTitle,
+                                    title = when (section.title) {
+                                        "Trending" -> stringResource(R.string.trending)
+                                        else -> section.title.ifEmpty { stringResource(R.string.charts) }
+                                    },
                                     modifier = Modifier.animateItem(),
                                 )
                             }
