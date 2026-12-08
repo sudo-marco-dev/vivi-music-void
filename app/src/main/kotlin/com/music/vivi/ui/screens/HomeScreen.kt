@@ -176,6 +176,8 @@ import com.music.vivi.utils.listItemShape
 import com.music.vivi.utils.rememberEnumPreference
 import com.music.vivi.utils.rememberPreference
 import com.music.vivi.viewmodels.HomeViewModel
+import com.music.vivi.ui.desktop.LocalIsDesktopMode
+import com.music.vivi.ui.desktop.screens.DesktopHomeScreen
 import kotlin.math.min
 import kotlin.random.Random
 import kotlinx.coroutines.Dispatchers
@@ -707,6 +709,15 @@ fun HomeScreen(
         val qpItems = deduplicatedList.filter(isQuickPicksSection)
         if (qpItems.isNotEmpty()) qpItems + deduplicatedList.filterNot(isQuickPicksSection)
         else deduplicatedList
+    }
+
+    if (LocalIsDesktopMode.current) {
+        DesktopHomeScreen(
+            navController = navController,
+            viewModel = viewModel,
+            homeSections = homeSections,
+        )
+        return
     }
 
     LaunchedEffect(quickPicks) {

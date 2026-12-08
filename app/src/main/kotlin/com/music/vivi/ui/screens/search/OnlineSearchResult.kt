@@ -142,6 +142,8 @@ import com.music.vivi.constants.SearchListenHistoryKey
 
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
+import com.music.vivi.ui.desktop.LocalIsDesktopMode
+import com.music.vivi.ui.desktop.screens.DesktopOnlineSearchResultScreen
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -366,6 +368,19 @@ fun OnlineSearchResult(
                 )
                 .animateItem(),
         )
+    }
+
+    if (LocalIsDesktopMode.current) {
+        DesktopOnlineSearchResultScreen(
+            query = viewModel.query,
+            searchFilter = searchFilter,
+            onFilterChange = { viewModel.filter.value = it },
+            summaryPage = searchSummary,
+            itemsPage = itemsPage,
+            onLoadMore = viewModel::loadMore,
+            navController = navController,
+        )
+        return
     }
 
     Scaffold(

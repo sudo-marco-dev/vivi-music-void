@@ -47,6 +47,16 @@ val DensityScaleKey = floatPreferencesKey("density_scale_factor")
 val CustomDensityScaleKey = floatPreferencesKey("custom_density_scale_value")
 val EnableLandscapeScalingKey = booleanPreferencesKey("enableLandscapeScaling")
 
+enum class DesktopModePreference {
+    AUTO,
+    ALWAYS_DESKTOP,
+    ALWAYS_MOBILE,
+}
+
+val DesktopModePreferenceKey = stringPreferencesKey("desktopModePreference")
+val DesktopSidebarCollapsedKey = booleanPreferencesKey("desktopSidebarCollapsed")
+val DesktopRightPanelTabKey = stringPreferencesKey("desktopRightPanelTab")
+
 enum class DensityScale(val value: Float) {
     EXTRA_LARGE(1.50f),
     LARGE(1.25f),

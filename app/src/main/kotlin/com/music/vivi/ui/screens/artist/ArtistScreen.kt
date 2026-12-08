@@ -144,6 +144,8 @@ import com.music.vivi.artistvideo.AppleMusicArtistBackgroundProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.music.vivi.ui.desktop.LocalIsDesktopMode
+import com.music.vivi.ui.desktop.screens.DesktopArtistScreen
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -197,6 +199,30 @@ fun ArtistScreen(
     LaunchedEffect(libraryArtist) {
         // always show local page for local artists. Show local page remote artist when offline
         showLocal = libraryArtist?.artist?.isLocal == true
+    }
+
+    if (LocalIsDesktopMode.current) {
+        DesktopArtistScreen(
+            artistId = viewModel.artistId,
+            artistPage = artistPage,
+            libraryArtist = libraryArtist,
+            librarySongs = librarySongs,
+            libraryAlbums = libraryAlbums,
+            showLocal = showLocal,
+            onToggleShowLocal = {
+                showLocal = !showLocal
+                if (!showLocal && artistPage == null) {
+                    viewModel.fetchArtistsFromYTM()
+                }
+            },
+            hideExplicit = hideExplicit,
+            showArtistDescription = showArtistDescription,
+            showArtistSubscriberCount = showArtistSubscriberCount,
+            showMonthlyListeners = showMonthlyListeners,
+            showArtistBackgroundVideo = showArtistBackgroundVideo,
+            navController = navController,
+        )
+        return
     }
 
     Box(

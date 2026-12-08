@@ -17,6 +17,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -246,6 +248,13 @@ import com.music.vivi.github.GitHubViewModel
 import javax.inject.Inject
 import androidx.activity.viewModels
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.SideEffect
+import com.music.vivi.ui.desktop.DesktopKeyboardHandler
+import com.music.vivi.ui.desktop.DesktopShell
+import com.music.vivi.ui.desktop.LocalDesktopState
+import com.music.vivi.ui.desktop.LocalIsDesktopMode
+import com.music.vivi.ui.desktop.rememberDesktopShellState
+import com.music.vivi.ui.desktop.rememberIsDesktopMode
 
 @Suppress("DEPRECATION", "ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
 @AndroidEntryPoint
@@ -273,6 +282,35 @@ class MainActivity : ComponentActivity() {
     private var pendingIntent: Intent? = null
 
     private var playerConnection by mutableStateOf<PlayerConnection?>(null)
+    private val desktopKeyboardHandler = DesktopKeyboardHandler()
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (desktopKeyboardHandler.isActive) {
+            if (desktopKeyboardHandler.handlePreComposeKeyEvent(event)) return true
+            val handled = super.dispatchKeyEvent(event)
+            if (handled) return true
+            return desktopKeyboardHandler.handlePostComposeKeyEvent(event)
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+        if (desktopKeyboardHandler.isActive && ev.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) {
+            when (ev.actionButton) {
+                MotionEvent.BUTTON_BACK -> {
+                    if (desktopKeyboardHandler.desktopState?.navHistory?.navigateBack() == true) {
+                        return true
+                    }
+                }
+                MotionEvent.BUTTON_FORWARD -> {
+                    if (desktopKeyboardHandler.desktopState?.navHistory?.navigateForward() == true) {
+                        return true
+                    }
+                }
+            }
+        }
+        return super.dispatchGenericMotionEvent(ev)
+    }
 
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
@@ -597,8 +635,9 @@ class MainActivity : ComponentActivity() {
         val (enableLandscapeScaling) = rememberPreference(EnableLandscapeScalingKey, defaultValue = true)
         val systemDensity = LocalDensity.current
         val windowSize = LocalWindowInfo.current.containerDpSize
+        val isDesktopMode = rememberIsDesktopMode(windowSize.width)
         val smallestDimensionDp = minOf(windowSize.width, windowSize.height).value
-        val landscapeScale = if (enableLandscapeScaling) {
+        val landscapeScale = if (!isDesktopMode && enableLandscapeScaling) {
             when {
                 smallestDimensionDp >= 840f -> 1.15f
                 smallestDimensionDp >= 720f -> 1.1f
@@ -731,6 +770,18 @@ class MainActivity : ComponentActivity() {
                 val isThreeButtonNav = WindowInsets.tappableElement.getBottom(density) > 0
 
                 val navController = rememberNavController()
+                val desktopState = rememberDesktopShellState(navController)
+                val currentMenuState = LocalMenuState.current
+                val currentBottomSheetPageState = LocalBottomSheetPageState.current
+                SideEffect {
+                    this@MainActivity.navController = navController
+                    desktopKeyboardHandler.isActive = isDesktopMode
+                    desktopKeyboardHandler.playerConnection = playerConnection
+                    desktopKeyboardHandler.desktopState = desktopState
+                    desktopKeyboardHandler.navController = navController
+                    desktopKeyboardHandler.menuState = currentMenuState
+                    desktopKeyboardHandler.bottomSheetPageState = currentBottomSheetPageState
+                }
                 val homeViewModel: HomeViewModel = hiltViewModel()
                 // Pre-warm HistoryViewModel at Activity scope so history data loads
                 // in background immediately — zero lag when user taps the history icon
@@ -1025,6 +1076,14 @@ class MainActivity : ComponentActivity() {
 
                 val baseBg = if (pureBlack) Color.Black else MaterialTheme.colorScheme.surfaceContainer
 
+                val desktopStartDestination = remember(tabOpenedFromShortcut, defaultOpenTab) {
+                    when (tabOpenedFromShortcut ?: defaultOpenTab) {
+                        NavigationTab.HOME -> Screens.Home
+                        NavigationTab.LIBRARY -> Screens.Library
+                        else -> Screens.Home
+                    }.route
+                }
+
                 CompositionLocalProvider(
                     LocalDatabase provides database,
                     LocalContentColor provides if (pureBlack) Color.White else contentColorFor(MaterialTheme.colorScheme.surface),
@@ -1036,7 +1095,24 @@ class MainActivity : ComponentActivity() {
                     LocalListenTogetherManager provides listenTogetherManager,
                     LocalSnackbarHostState provides snackbarHostState,
                     LocalNavHazeState provides navHazeState,
+                    LocalIsDesktopMode provides isDesktopMode,
+                    LocalDesktopState provides desktopState,
                 ) {
+                    if (isDesktopMode && currentRoute != "wrapped" && currentRoute != "update" && currentRoute != "listen_together/chat") {
+                        DesktopShell(
+                            navController = navController,
+                            startDestination = desktopStartDestination,
+                            currentRoute = currentRoute,
+                            desktopState = desktopState,
+                            topAppBarScrollBehavior = topAppBarScrollBehavior,
+                            activity = this@MainActivity,
+                            snackbarHostState = snackbarHostState,
+                            homeViewModel = homeViewModel,
+                            showHistoryButton = showHistoryButton,
+                            keyboardHandler = desktopKeyboardHandler,
+                            pureBlack = pureBlack,
+                        )
+                    } else {
                     Scaffold(
                         containerColor = if (pureBlack) Color.Black else MaterialTheme.colorScheme.surface,
                         topBar = {
@@ -1452,6 +1528,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
+                    }
                     }
 
                     BottomSheetMenu(

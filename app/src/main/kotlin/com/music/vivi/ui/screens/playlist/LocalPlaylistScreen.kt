@@ -169,6 +169,8 @@ import kotlinx.coroutines.withContext
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 import java.time.LocalDateTime
+import com.music.vivi.ui.desktop.LocalIsDesktopMode
+import com.music.vivi.ui.desktop.screens.DesktopLocalPlaylistScreen
 
 @SuppressLint("RememberReturnType")
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -417,6 +419,32 @@ fun LocalPlaylistScreen(
                 }
             }
         )
+    }
+
+    if (LocalIsDesktopMode.current) {
+        DesktopLocalPlaylistScreen(
+            playlist = playlist,
+            songs = songs,
+            filteredSongs = filteredSongs,
+            playlistLength = playlistLength,
+            sortType = sortType,
+            onSortTypeChange = onSortTypeChange,
+            sortDescending = sortDescending,
+            onSortDescendingChange = onSortDescendingChange,
+            downloadState = downloadState,
+            editable = editable,
+            filterQuery = query.text,
+            onFilterQueryChange = { query = TextFieldValue(it) },
+            onShowEditDialog = { showEditDialog = true },
+            onShowRemoveDownloadDialog = { showRemoveDownloadDialog = true },
+            onShowDeletePlaylistDialog = { showDeletePlaylistDialog = true },
+            snackbarHostState = snackbarHostState,
+            navController = navController,
+            inSelectMode = inSelectMode,
+            selection = selection,
+            onExitSelectionMode = onExitSelectionMode,
+        )
+        return
     }
 
     val headerItems = 2

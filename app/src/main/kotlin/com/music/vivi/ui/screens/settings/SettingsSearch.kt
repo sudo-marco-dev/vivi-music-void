@@ -99,6 +99,7 @@ internal val settingsSearchItems: List<SettingSearchItem> = listOf(
     SettingSearchItem(R.string.grid_cell_size, R.string.appearance, "settings/appearance", R.drawable.palette),
     SettingSearchItem(R.string.display_density, R.string.appearance, "settings/appearance", R.drawable.palette),
     SettingSearchItem(R.string.enable_landscape_scaling, R.string.appearance, "settings/appearance", R.drawable.palette),
+    SettingSearchItem(R.string.desktop_mode, R.string.appearance, "settings/appearance", R.drawable.palette, "dex desktop pc tablet wide"),
     SettingSearchItem(R.string.show_liked_playlist, R.string.appearance, "settings/appearance", R.drawable.palette),
     SettingSearchItem(R.string.show_downloaded_playlist, R.string.appearance, "settings/appearance", R.drawable.palette),
     SettingSearchItem(R.string.show_top_playlist, R.string.appearance, "settings/appearance", R.drawable.palette),

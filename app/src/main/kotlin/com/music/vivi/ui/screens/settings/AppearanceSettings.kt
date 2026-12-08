@@ -63,6 +63,8 @@ import com.music.vivi.constants.CropAlbumArtKey
 import com.music.vivi.constants.DefaultOpenTabKey
 import com.music.vivi.constants.DensityScale
 import com.music.vivi.constants.DensityScaleKey
+import com.music.vivi.constants.DesktopModePreference
+import com.music.vivi.constants.DesktopModePreferenceKey
 import com.music.vivi.constants.DynamicThemeKey
 import com.music.vivi.constants.EnableDynamicIconKey
 import com.music.vivi.constants.EnableHighRefreshRateKey
@@ -327,6 +329,12 @@ fun AppearanceSettings(
         defaultValue = true
     )
     var showDensityScaleDialog by rememberSaveable { mutableStateOf(false) }
+
+    val (desktopModePreference, onDesktopModePreferenceChange) = rememberEnumPreference(
+        DesktopModePreferenceKey,
+        defaultValue = DesktopModePreference.AUTO,
+    )
+    var showDesktopModeDialog by rememberSaveable { mutableStateOf(false) }
 
     val (listenTogetherInTopBar, onListenTogetherInTopBarChange) = rememberPreference(
         ListenTogetherInTopBarKey,
@@ -610,6 +618,26 @@ fun AppearanceSettings(
                 when (it) {
                     GridItemSize.BIG -> stringResource(R.string.big)
                     GridItemSize.SMALL -> stringResource(R.string.small)
+                }
+            }
+        )
+    }
+
+    if (showDesktopModeDialog) {
+        EnumDialog(
+            onDismiss = { showDesktopModeDialog = false },
+            onSelect = {
+                onDesktopModePreferenceChange(it)
+                showDesktopModeDialog = false
+            },
+            title = stringResource(R.string.desktop_mode),
+            current = desktopModePreference,
+            values = DesktopModePreference.values().toList(),
+            valueText = {
+                when (it) {
+                    DesktopModePreference.AUTO -> stringResource(R.string.desktop_mode_auto)
+                    DesktopModePreference.ALWAYS_DESKTOP -> stringResource(R.string.desktop_mode_always)
+                    DesktopModePreference.ALWAYS_MOBILE -> stringResource(R.string.desktop_mode_mobile)
                 }
             }
         )
@@ -1857,6 +1885,21 @@ fun AppearanceSettings(
                         )
                     },
                     onClick = { onEnableLandscapeScalingChange(!enableLandscapeScaling) }
+                ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.tv),
+                    title = { Text(stringResource(R.string.desktop_mode)) },
+                    searchKey = R.string.desktop_mode,
+                    description = {
+                        Text(
+                            when (desktopModePreference) {
+                                DesktopModePreference.AUTO -> stringResource(R.string.desktop_mode_auto)
+                                DesktopModePreference.ALWAYS_DESKTOP -> stringResource(R.string.desktop_mode_always)
+                                DesktopModePreference.ALWAYS_MOBILE -> stringResource(R.string.desktop_mode_mobile)
+                            }
+                        )
+                    },
+                    onClick = { showDesktopModeDialog = true }
                 )
             )
         )

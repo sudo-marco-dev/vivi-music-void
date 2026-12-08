@@ -108,6 +108,8 @@ import com.music.vivi.utils.rememberEnumPreference
 import com.music.vivi.utils.rememberPreference
 import com.music.vivi.viewmodels.CachePlaylistViewModel
 import java.time.LocalDateTime
+import com.music.vivi.ui.desktop.LocalIsDesktopMode
+import com.music.vivi.ui.desktop.screens.DesktopCachePlaylistScreen
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -191,6 +193,24 @@ fun CachePlaylistScreen(
                 selection.remove(songId)
             }
         }
+    }
+
+    if (LocalIsDesktopMode.current) {
+        DesktopCachePlaylistScreen(
+            songs = sortedSongs,
+            filteredSongs = filteredSongs,
+            sortType = sortType,
+            onSortTypeChange = onSortTypeChange,
+            sortDescending = sortDescending,
+            onSortDescendingChange = onSortDescendingChange,
+            filterQuery = query.text,
+            onFilterQueryChange = { query = TextFieldValue(it) },
+            navController = navController,
+            inSelectMode = inSelectMode,
+            selection = selection,
+            onExitSelectionMode = onExitSelectionMode,
+        )
+        return
     }
 
     Box(

@@ -109,6 +109,8 @@ import com.music.vivi.ui.utils.backToMain
 import com.music.vivi.utils.listItemShape
 import com.music.vivi.utils.makeTimeString
 import com.music.vivi.viewmodels.TopPlaylistViewModel
+import com.music.vivi.ui.desktop.LocalIsDesktopMode
+import com.music.vivi.ui.desktop.screens.DesktopTopPlaylistScreen
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun TopPlaylistScreen(
@@ -247,6 +249,26 @@ fun TopPlaylistScreen(
     }
 
     val state = rememberLazyListState()
+
+    if (LocalIsDesktopMode.current) {
+        DesktopTopPlaylistScreen(
+            name = name,
+            songs = songs,
+            filteredSongs = filteredSongs,
+            likeLength = likeLength,
+            sortType = sortType,
+            onSortTypeChange = { viewModel.topPeriod.value = it },
+            downloadState = downloadState,
+            onShowRemoveDownloadDialog = { showRemoveDownloadDialog = true },
+            filterQuery = query.text,
+            onFilterQueryChange = { query = TextFieldValue(it) },
+            navController = navController,
+            inSelectMode = inSelectMode,
+            selection = selection,
+            onExitSelectionMode = onExitSelectionMode,
+        )
+        return
+    }
 
     Box(
         modifier = Modifier.fillMaxSize(),

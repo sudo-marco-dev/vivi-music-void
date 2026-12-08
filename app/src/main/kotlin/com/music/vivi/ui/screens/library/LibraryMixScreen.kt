@@ -160,6 +160,10 @@ import java.util.UUID
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import com.music.vivi.db.entities.LocalItem
+import com.music.vivi.ui.desktop.DesktopHorizontalRowShelf
+import com.music.vivi.ui.desktop.LocalIsDesktopMode
+import com.music.vivi.ui.desktop.components.DesktopLocalMediaCard
 
 enum class LibraryFilterType { ALL, ARTIST, ALBUM, PLAYLIST }
 
@@ -178,6 +182,7 @@ fun LibraryMixScreen(
     val playerConnection = LocalPlayerConnection.current ?: return
     val isPlaying by playerConnection.isEffectivelyPlaying.collectAsState()
     val mediaMetadata by playerConnection.mediaMetadata.collectAsState()
+    val isDesktop = LocalIsDesktopMode.current
 
     val (sortType, onSortTypeChange) = rememberEnumPreference(
         MixSortTypeKey,
@@ -765,12 +770,12 @@ fun LibraryMixScreen(
     ) {
                 LazyVerticalGrid(
                     state = lazyGridState,
-                    columns = if (isGridView.value) {
-                         GridCells.Adaptive(
+                    columns = when {
+                        !isGridView.value -> GridCells.Fixed(1)
+                        isDesktop -> GridCells.Adaptive(minSize = 180.dp)
+                        else -> GridCells.Adaptive(
                             minSize = GridThumbnailHeight + if (gridItemSize == GridItemSize.BIG) 24.dp else (-24).dp,
-                         )
-                    } else {
-                         GridCells.Fixed(1)
+                        )
                     },
                     contentPadding = LocalPlayerAwareWindowInsets.current.asPaddingValues(),
                 ) {
@@ -1323,6 +1328,35 @@ fun LibraryMixScreen(
                             Triple(LibraryFilterType.PLAYLIST, R.string.playlists, finalFilteredItems.filterIsInstance<Playlist>())
                         ).forEach { (targetFilter, titleRes, sectionItems) ->
                             if (sectionItems.isNotEmpty()) {
+                                if (isDesktop) {
+                                    item(
+                                        key = "${targetFilter.name}_desktop_shelf",
+                                        span = { GridItemSpan(maxLineSpan) },
+                                    ) {
+                                        DesktopHorizontalRowShelf(
+                                            title = stringResource(titleRes),
+                                            subtitle = sectionItems.size.toString(),
+                                            items = sectionItems,
+                                            key = { item ->
+                                                when (item) {
+                                                    is Artist -> item.id
+                                                    is Album -> item.id
+                                                    is Playlist -> item.id
+                                                    else -> item.hashCode()
+                                                }
+                                            },
+                                            onTitleClick = { activeFilter = targetFilter },
+                                            allowShowAll = false,
+                                        ) { item ->
+                                            DesktopLocalMediaCard(
+                                                item = item,
+                                                navController = navController,
+                                                mediaMetadata = mediaMetadata,
+                                                isPlaying = isPlaying,
+                                            )
+                                        }
+                                    }
+                                } else {
                                 item(
                                     key = "${targetFilter.name}_header",
                                     span = { GridItemSpan(maxLineSpan) },
@@ -1460,6 +1494,7 @@ fun LibraryMixScreen(
                                         }
                                     }
                                 }
+                                }
                             }
                         }
                     } else {
@@ -1503,6 +1538,15 @@ fun LibraryMixScreen(
                         ) { index, item ->
                             val modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null).fillMaxWidth()
                             val dynamicShape = getShapeForIndex(index)
+                            if (isDesktop && isGridView.value && item is LocalItem) {
+                                DesktopLocalMediaCard(
+                                    item = item,
+                                    navController = navController,
+                                    mediaMetadata = mediaMetadata,
+                                    isPlaying = isPlaying,
+                                    modifier = modifier,
+                                )
+                            } else {
                             when (item) {
                                 is Playlist -> {
                                     if (isGridView.value) {
@@ -1567,6 +1611,7 @@ fun LibraryMixScreen(
                                         )
                                     }
                                 }
+                            }
                             }
                         }
                     }

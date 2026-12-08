@@ -147,6 +147,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.systemBars
+import com.music.vivi.ui.desktop.LocalIsDesktopMode
+import com.music.vivi.ui.desktop.screens.DesktopOnlinePlaylistScreen
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -225,6 +227,29 @@ fun OnlinePlaylistScreen(
         }
     } else if (inSelectMode) {
         BackHandler(onBack = onExitSelectionMode)
+    }
+
+    if (LocalIsDesktopMode.current) {
+        DesktopOnlinePlaylistScreen(
+            playlist = playlist,
+            songs = songs,
+            filteredSongs = filteredSongs,
+            dbPlaylist = dbPlaylist,
+            relatedItems = relatedItems,
+            relatedTitle = relatedTitle,
+            isLoading = isLoading,
+            isLoadingMore = isLoadingMore,
+            continuation = viewModel.continuation,
+            onLoadMore = { viewModel.loadMoreSongs() },
+            filterQuery = query.text,
+            onFilterQueryChange = { query = TextFieldValue(it) },
+            hideExplicit = hideExplicit,
+            navController = navController,
+            inSelectMode = inSelectMode,
+            selection = selection,
+            onExitSelectionMode = onExitSelectionMode,
+        )
+        return
     }
 
     Box(Modifier.fillMaxSize()) {

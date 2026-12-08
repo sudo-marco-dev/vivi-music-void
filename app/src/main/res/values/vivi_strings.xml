@@ -1338,4 +1338,45 @@
     <string name="voice_search_no_match">Didn\'t catch that. Try again.</string>
     <string name="voice_search_permission_denied">Microphone permission is required for voice search</string>
     <string name="voice_search_not_available">Voice search is not available on this device</string>
+
+    <!-- Desktop & DeX Mode -->
+    <string name="desktop_mode">Desktop mode</string>
+    <string name="desktop_mode_desc">Spotify-style multi-pane interface for wide screens and Samsung DeX</string>
+    <string name="desktop_mode_auto">Auto (Wide screens &amp; Samsung DeX)</string>
+    <string name="desktop_mode_always">Always Desktop</string>
+    <string name="desktop_mode_mobile">Always Mobile</string>
+    <string name="desktop_your_library">Your Library</string>
+    <string name="desktop_collapse_library">Collapse library</string>
+    <string name="desktop_expand_library">Expand library</string>
+    <string name="desktop_filter_library">Filter library</string>
+    <string name="desktop_back">Back</string>
+    <string name="desktop_forward">Forward</string>
+    <string name="desktop_search_placeholder">Search songs, albums, artists…</string>
+    <string name="desktop_now_playing">Now Playing</string>
+    <string name="desktop_queue">Queue</string>
+    <string name="desktop_lyrics">Lyrics</string>
+    <string name="desktop_next_in_queue">Next in queue</string>
+    <string name="desktop_show_all">Show all</string>
+    <string name="desktop_show_less">Show less</string>
+    <string name="desktop_scroll_left">Scroll left</string>
+    <string name="desktop_scroll_right">Scroll right</string>
+    <string name="desktop_col_title">Title</string>
+    <string name="desktop_col_album">Album</string>
+    <string name="desktop_col_duration">Duration</string>
+    <string name="desktop_top_result">Top result</string>
+    <string name="desktop_popular">Popular</string>
+    <string name="desktop_see_more">See more</string>
+    <string name="desktop_see_less">See less</string>
+    <string name="desktop_browse_all">Browse all</string>
+    <string name="desktop_shortcuts_title">Keyboard Shortcuts</string>
+    <string name="desktop_fullscreen">Fullscreen</string>
+    <string name="desktop_exit_fullscreen">Exit fullscreen</string>
+    <string name="desktop_nothing_playing">Nothing playing</string>
+    <string name="desktop_filter_songs">Filter songs…</string>
+    <string name="desktop_charts">Charts</string>
+    <string name="desktop_moods_genres">Moods &amp; Genres</string>
+    <string name="desktop_audio_output">Audio output</string>
+    <string name="desktop_all">All</string>
+    <string name="desktop_split_view">Split view</string>
+    <string name="desktop_art_focus">Art focus</string>
 </resources>

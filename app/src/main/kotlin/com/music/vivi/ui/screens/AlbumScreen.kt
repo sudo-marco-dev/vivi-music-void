@@ -138,6 +138,8 @@ import com.music.vivi.ui.player.MotionartworkPlayer
 import com.music.vivi.utils.listItemShape
 import com.music.vivi.utils.rememberPreference
 import com.music.vivi.viewmodels.AlbumViewModel
+import com.music.vivi.ui.desktop.LocalIsDesktopMode
+import com.music.vivi.ui.desktop.screens.DesktopAlbumScreen
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -244,6 +246,23 @@ fun AlbumScreen(
         derivedStateOf {
             lazyListState.firstVisibleItemIndex == 0 && lazyListState.firstVisibleItemScrollOffset < 100
         }
+    }
+
+    if (LocalIsDesktopMode.current) {
+        DesktopAlbumScreen(
+            albumWithSongs = albumWithSongs,
+            filteredSongs = filteredSongs,
+            otherVersions = otherVersions,
+            releasesForYou = releasesForYou,
+            description = description,
+            downloadState = downloadState,
+            playlistId = playlistId,
+            navController = navController,
+            inSelectMode = inSelectMode,
+            selection = selection,
+            onExitSelectionMode = onExitSelectionMode,
+        )
+        return
     }
 
     LazyColumn(

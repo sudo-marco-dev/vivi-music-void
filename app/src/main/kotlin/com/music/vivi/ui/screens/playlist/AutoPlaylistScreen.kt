@@ -116,6 +116,8 @@ import com.music.vivi.utils.rememberPreference
 import com.music.vivi.viewmodels.AutoPlaylistViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.music.vivi.ui.desktop.LocalIsDesktopMode
+import com.music.vivi.ui.desktop.screens.DesktopAutoPlaylistScreen
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -298,6 +300,31 @@ fun AutoPlaylistScreen(
     val isRefreshing by viewModel.isRefreshing.collectAsState()
     val pullRefreshState = rememberPullToRefreshState()
     val canRefresh = playlistType == PlaylistType.LIKE
+
+    if (LocalIsDesktopMode.current) {
+        DesktopAutoPlaylistScreen(
+            name = playlist,
+            songs = songs,
+            filteredSongs = filteredSongs,
+            likeLength = likeLength,
+            sortType = sortType,
+            onSortTypeChange = onSortTypeChange,
+            sortDescending = sortDescending,
+            onSortDescendingChange = onSortDescendingChange,
+            downloadState = downloadState,
+            canRefresh = canRefresh,
+            isRefreshing = isRefreshing,
+            onRefresh = viewModel::refresh,
+            onShowRemoveDownloadDialog = { showRemoveDownloadDialog = true },
+            filterQuery = query.text,
+            onFilterQueryChange = { query = TextFieldValue(it) },
+            navController = navController,
+            inSelectMode = inSelectMode,
+            selection = selection,
+            onExitSelectionMode = onExitSelectionMode,
+        )
+        return
+    }
 
     Box(
         modifier = Modifier

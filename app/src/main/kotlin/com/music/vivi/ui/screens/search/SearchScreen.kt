@@ -115,6 +115,8 @@ import androidx.compose.ui.text.font.FontWeight
 import com.music.vivi.ui.component.ExpressiveBox
 
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import com.music.vivi.ui.desktop.LocalIsDesktopMode
+import com.music.vivi.ui.desktop.screens.DesktopBrowseAllScreen
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -257,6 +259,15 @@ fun SearchScreen(
         } else {
             Toast.makeText(context, R.string.voice_search_permission_denied, Toast.LENGTH_SHORT).show()
         }
+    }
+
+    if (LocalIsDesktopMode.current) {
+        DesktopBrowseAllScreen(
+            moodAndGenresList = moodAndGenresList,
+            thumbnails = thumbnails,
+            navController = navController,
+        )
+        return
     }
 
     Scaffold(
