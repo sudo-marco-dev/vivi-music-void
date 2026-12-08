@@ -198,7 +198,7 @@ class DesktopShellState(
     var searchFocusTrigger by mutableStateOf(0)
         private set
 
-    fun setSidebarCollapsed(collapsed: Boolean) {
+    fun updateSidebarCollapsed(collapsed: Boolean) {
         isSidebarCollapsed = collapsed
         scope.launch {
             context.dataStore.edit { prefs ->
@@ -208,7 +208,7 @@ class DesktopShellState(
     }
 
     fun toggleSidebarCollapsed() {
-        setSidebarCollapsed(!isSidebarCollapsed)
+        updateSidebarCollapsed(!isSidebarCollapsed)
     }
 
     fun setRightPane(tab: DesktopRightPaneTab) {
