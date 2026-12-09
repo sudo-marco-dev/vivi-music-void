@@ -1271,7 +1271,7 @@ object YouTube {
                 content.musicShelfRenderer?.let { renderer ->
                     val title = renderer.title?.runs?.firstOrNull()?.text ?: "Charts"
                     val items = renderer.contents?.mapNotNull { item ->
-                        convertToChartItem(item.musicResponsiveListItemRenderer)
+                        item.musicResponsiveListItemRenderer?.let { convertToChartItem(it) }
                     }.orEmpty()
                     if (items.isNotEmpty()) {
                         sections.add(
