@@ -126,6 +126,7 @@ fun DesktopArtistScreen(
     val context = LocalContext.current
     val database = LocalDatabase.current
     val downloadUtil = LocalDownloadUtil.current
+    val downloads by downloadUtil.downloads.collectAsState()
     val playerConnection = LocalPlayerConnection.current ?: return
     val menuState = LocalMenuState.current
     val listenTogetherManager = LocalListenTogetherManager.current
@@ -603,7 +604,7 @@ fun DesktopArtistScreen(
                     items = visibleSongs,
                     key = { index, song -> "desktop_local_artist_song_${song.id}_$index" },
                 ) { index, song ->
-                    val download by downloadUtil.getDownload(song.id).collectAsState(initial = null)
+                    val download = downloads[song.id]
                     DesktopTrackRow(
                         index = index,
                         title = song.song.title,

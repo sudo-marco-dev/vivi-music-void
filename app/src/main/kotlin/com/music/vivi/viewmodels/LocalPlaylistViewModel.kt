@@ -52,23 +52,15 @@ constructor(
         combine(
             database.playlistSongs(playlistId),
             context.dataStore.data
-                .map {
+                .map { prefs ->
                     Triple(
-                        it[PlaylistSongSortTypeKey].toEnum(PlaylistSongSortType.CUSTOM),
-                        it[PlaylistSongSortDescendingKey] ?: true,
-                        it[HideVideoSongsKey] ?: false
+                        prefs[PlaylistSongSortTypeKey].toEnum(PlaylistSongSortType.CUSTOM),
+                        prefs[PlaylistSongSortDescendingKey] ?: true,
+                        com.music.vivi.utils.PureMusicConfig.fromPreferences(prefs),
                     )
                 }.distinctUntilChanged(),
-        ) { songs, (sortType, sortDescending, hideVideoSongs) ->
-            val filteredSongs = if (hideVideoSongs) {
-                val (videos, nonVideos) = songs.partition { it.song.song.isVideo }
-                if (videos.isNotEmpty()) {
-                    Timber.tag("PlaylistAdd").d("LocalPlaylistViewModel: hideVideoSongs is ON, filtered out ${videos.size} video songs: ${videos.map { it.song.song.title }}")
-                }
-                nonVideos
-            } else {
-                songs
-            }
+        ) { songs, (sortType, sortDescending, config) ->
+            val filteredSongs = com.music.vivi.utils.PureMusicFilter.filterPlaylistSongs(songs, config)
             Timber.tag("PlaylistAdd").d("LocalPlaylistViewModel: playlistSongs emitted ${songs.size} songs (after filter: ${filteredSongs.size}) for playlistId=$playlistId")
             when (sortType) {
                 PlaylistSongSortType.CUSTOM -> filteredSongs

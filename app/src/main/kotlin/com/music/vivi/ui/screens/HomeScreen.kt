@@ -904,6 +904,15 @@ fun HomeScreen(
                             }
                         }
                     }
+
+                    item(key = "daylist_hero_card") {
+                        com.music.vivi.ui.component.DaylistCard(
+                            onOpenDaylist = { navController.navigate("daylist") },
+                            modifier = Modifier
+                                .padding(horizontal = 16.dp, vertical = 6.dp)
+                                .animateItem(),
+                        )
+                    }
                 }
 
                 homeSections.forEach { section ->

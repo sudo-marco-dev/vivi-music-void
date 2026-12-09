@@ -5,7 +5,12 @@
 
 package com.music.vivi.ui.desktop
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -106,7 +111,7 @@ fun DesktopRightPanel(
         shape = RoundedCornerShape(12.dp),
         color = panelColor,
         modifier = modifier
-            .width(320.dp)
+            .width(desktopState.rightPanelWidthDp)
             .fillMaxHeight(),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -121,23 +126,23 @@ fun DesktopRightPanel(
                 RightPanelTabChip(
                     label = stringResource(R.string.desktop_now_playing),
                     selected = desktopState.rightPaneTab == DesktopRightPaneTab.NOW_PLAYING,
-                    onClick = { desktopState.setRightPane(DesktopRightPaneTab.NOW_PLAYING) },
+                    onClick = { desktopState.updateRightPane(DesktopRightPaneTab.NOW_PLAYING) },
                     modifier = Modifier.weight(1f),
                 )
                 RightPanelTabChip(
                     label = stringResource(R.string.desktop_queue),
                     selected = desktopState.rightPaneTab == DesktopRightPaneTab.QUEUE,
-                    onClick = { desktopState.setRightPane(DesktopRightPaneTab.QUEUE) },
+                    onClick = { desktopState.updateRightPane(DesktopRightPaneTab.QUEUE) },
                     modifier = Modifier.weight(1f),
                 )
                 RightPanelTabChip(
                     label = stringResource(R.string.desktop_lyrics),
                     selected = desktopState.rightPaneTab == DesktopRightPaneTab.LYRICS,
-                    onClick = { desktopState.setRightPane(DesktopRightPaneTab.LYRICS) },
+                    onClick = { desktopState.updateRightPane(DesktopRightPaneTab.LYRICS) },
                     modifier = Modifier.weight(1f),
                 )
                 IconButton(
-                    onClick = { desktopState.setRightPane(DesktopRightPaneTab.NONE) },
+                    onClick = { desktopState.updateRightPane(DesktopRightPaneTab.NONE) },
                     modifier = Modifier
                         .size(28.dp)
                         .desktopHandCursor(),
@@ -163,21 +168,28 @@ fun DesktopRightPanel(
                     )
                 }
             } else {
-                when (desktopState.rightPaneTab) {
-                    DesktopRightPaneTab.NOW_PLAYING -> DesktopNowPlayingTab(
-                        navController = navController,
-                        desktopState = desktopState,
-                        modifier = Modifier.weight(1f),
-                    )
-                    DesktopRightPaneTab.QUEUE -> DesktopQueueTab(
-                        navController = navController,
-                        modifier = Modifier.weight(1f),
-                    )
-                    DesktopRightPaneTab.LYRICS -> DesktopLyricsTab(
-                        pureBlack = pureBlack,
-                        modifier = Modifier.weight(1f),
-                    )
-                    DesktopRightPaneTab.NONE -> Unit
+                AnimatedContent(
+                    targetState = desktopState.rightPaneTab,
+                    transitionSpec = { fadeIn(tween(140)) togetherWith fadeOut(tween(140)) },
+                    label = "RightPaneTabTransition",
+                    modifier = Modifier.weight(1f),
+                ) { tab ->
+                    when (tab) {
+                        DesktopRightPaneTab.NOW_PLAYING -> DesktopNowPlayingTab(
+                            navController = navController,
+                            desktopState = desktopState,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        DesktopRightPaneTab.QUEUE -> DesktopQueueTab(
+                            navController = navController,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        DesktopRightPaneTab.LYRICS -> DesktopLyricsTab(
+                            pureBlack = pureBlack,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        DesktopRightPaneTab.NONE -> Unit
+                    }
                 }
             }
         }
@@ -432,7 +444,7 @@ private fun DesktopNowPlayingTab(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(10.dp))
                     .desktopHandCursor()
-                    .clickable { desktopState.setRightPane(DesktopRightPaneTab.QUEUE) },
+                    .clickable { desktopState.updateRightPane(DesktopRightPaneTab.QUEUE) },
             ) {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -795,10 +807,9 @@ private fun DesktopLyricsTab(
             .clip(RoundedCornerShape(10.dp))
             .background(lyricsBackdrop),
     ) {
-        Lyrics(
-            sliderPositionProvider = { null },
-            showLyrics = true,
+        DesktopLyricsHost(
             extraBottomPadding = 16.dp,
+            lightContentOnDarkBackdrop = pureBlack || playerBackground != PlayerBackgroundStyle.DEFAULT,
             modifier = Modifier.fillMaxSize(),
         )
     }

@@ -196,12 +196,7 @@ fun DesktopTopBar(
                     .clip(CircleShape)
                     .desktopHandCursor()
                     .clickable {
-                        desktopState.isFullscreenPlayerOpen = false
-                        navController.navigate(Screens.Home.route) {
-                            popUpTo(navController.graph.startDestinationId) { saveState = true }
-                            launchSingleTop = true
-                            restoreState = true
-                        }
+                        desktopState.navigateToTopLevel(navController, Screens.Home.route)
                     },
             )
 
@@ -248,12 +243,7 @@ fun DesktopTopBar(
             val isHomeSelected = currentRoute == Screens.Home.route
             IconButton(
                 onClick = {
-                    desktopState.isFullscreenPlayerOpen = false
-                    navController.navigate(Screens.Home.route) {
-                        popUpTo(navController.graph.startDestinationId) { saveState = true }
-                        launchSingleTop = true
-                        restoreState = true
-                    }
+                    desktopState.navigateToTopLevel(navController, Screens.Home.route)
                 },
                 colors = IconButtonDefaults.iconButtonColors(
                     containerColor = if (isHomeSelected) {
@@ -363,6 +353,7 @@ fun DesktopTopBar(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .focusRequester(desktopState.searchFocusRequester)
+                                    .desktopTrackTextFocus(desktopState)
                                     .onFocusChanged { focusState ->
                                         isSearchFocused = focusState.isFocused
                                         if (focusState.isFocused) {
@@ -413,12 +404,7 @@ fun DesktopTopBar(
                             onClick = {
                                 showSuggestions = false
                                 focusManager.clearFocus()
-                                desktopState.isFullscreenPlayerOpen = false
-                                navController.navigate(Screens.Search.route) {
-                                    popUpTo(navController.graph.startDestinationId) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
+                                desktopState.navigateToTopLevel(navController, Screens.Search.route)
                             },
                             modifier = Modifier
                                 .size(28.dp)
@@ -735,7 +721,7 @@ private fun SearchSuggestionYtItemRow(
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         AsyncImage(
-            model = item.thumbnail,
+            model = rememberSizedImageRequest(item.thumbnail, 40.dp),
             contentDescription = item.title,
             contentScale = ContentScale.Crop,
             modifier = Modifier

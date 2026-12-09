@@ -368,10 +368,9 @@ fun DesktopFullscreenPlayer(
                                         .fillMaxHeight()
                                         .clip(RoundedCornerShape(16.dp)),
                                 ) {
-                                    Lyrics(
-                                        sliderPositionProvider = { null },
-                                        showLyrics = true,
+                                    DesktopLyricsHost(
                                         extraBottomPadding = 24.dp,
+                                        lightContentOnDarkBackdrop = true,
                                         modifier = Modifier.fillMaxSize(),
                                     )
                                 }

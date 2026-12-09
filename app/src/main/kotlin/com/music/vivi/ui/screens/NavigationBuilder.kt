@@ -157,6 +157,13 @@ fun NavGraphBuilder.navigationBuilder(
         ChartsScreen(navController)
     }
 
+    composable("daylist") {
+        DaylistScreen(
+            navController = navController,
+            snackbarHostState = snackbarHostState,
+        )
+    }
+
     composable(
         route = "browse/{browseId}",
         arguments = listOf(

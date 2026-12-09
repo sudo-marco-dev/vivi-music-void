@@ -23,6 +23,7 @@ val Queue.YouTubeQueue: YouTubeQueue?
 class YouTubeQueue(
     var endpoint: WatchEndpoint,
     override val preloadItem: MediaMetadata? = null,
+    private val isSmartRadio: Boolean = false,
 ) : Queue {
     private val _radioChips = MutableStateFlow<List<RadioChip>>(emptyList())
     override val radioChips: StateFlow<List<RadioChip>> = _radioChips.asStateFlow()
@@ -34,7 +35,8 @@ class YouTubeQueue(
     override suspend fun getInitialStatus(): Queue.Status {
         return withContext(IO) {
             var lastException: Throwable? = null
-            
+            val effectiveRadio = isSmartRadio || (endpoint.playlistId?.startsWith("RDAMVM") == true && endpoint.params == null)
+
             // Always use RDAMVM for single songs to ensure Radio Chips are provided
             if (endpoint.videoId != null && endpoint.playlistId == null) {
                 endpoint = WatchEndpoint(
@@ -42,32 +44,49 @@ class YouTubeQueue(
                     playlistId = "RDAMVM${endpoint.videoId}"
                 )
             }
-            
+
             for (attempt in 0..maxRetries) {
                 try {
                     var nextResult = YouTube.next(endpoint, continuation).getOrThrow()
-                    
+
                     if (nextResult.radioChips.isEmpty() && endpoint.videoId != null) {
                         try {
                             val fallbackResult = YouTube.next(WatchEndpoint(videoId = endpoint.videoId)).getOrNull()
                             if (fallbackResult != null && fallbackResult.radioChips.isNotEmpty()) {
                                 nextResult = nextResult.copy(radioChips = fallbackResult.radioChips)
                             }
-                        } catch (e: Exception) {
+                        } catch (_: Exception) {
                             // Ignored
                         }
                     }
 
-                    endpoint = nextResult.endpoint
-                    continuation = nextResult.continuation
-                    _radioChips.value = nextResult.radioChips
-                    timber.log.Timber.tag("Chippy").e("YouTubeQueue fetched NextResult, pushing ${nextResult.radioChips.size} chips to StateFlow! Endpoint: ${endpoint.playlistId}")
-                    retryCount = 0
-                    return@withContext Queue.Status(
-                        title = nextResult.title,
-                        items = nextResult.items.map { it.toMediaItem() },
-                        mediaItemIndex = nextResult.currentIndex ?: 0,
-                    )
+                    if (effectiveRadio) {
+                        val plan = SmartAutoQueue.refineRadioInitial(
+                            seed = preloadItem,
+                            initialResult = nextResult,
+                        )
+                        endpoint = plan.endpoint
+                        continuation = plan.continuation
+                        _radioChips.value = plan.radioChips
+                        retryCount = 0
+                        return@withContext Queue.Status(
+                            title = plan.title,
+                            items = plan.items.map { it.toMediaItem() },
+                            mediaItemIndex = plan.mediaItemIndex,
+                        )
+                    } else {
+                        val filteredItems = SmartAutoQueue.filterAndRefinePage(nextResult.items)
+                            .ifEmpty { nextResult.items }
+                        endpoint = nextResult.endpoint
+                        continuation = nextResult.continuation
+                        _radioChips.value = nextResult.radioChips
+                        retryCount = 0
+                        return@withContext Queue.Status(
+                            title = nextResult.title,
+                            items = filteredItems.map { it.toMediaItem() },
+                            mediaItemIndex = (nextResult.currentIndex ?: 0).coerceIn(0, (filteredItems.size - 1).coerceAtLeast(0)),
+                        )
+                    }
                 } catch (e: Exception) {
                     lastException = e
                 }
@@ -78,14 +97,18 @@ class YouTubeQueue(
                 try {
                     val fallbackResult = YouTube.next(WatchEndpoint(videoId = endpoint.videoId)).getOrThrow()
                     if (fallbackResult.items.isNotEmpty()) {
-                        endpoint = fallbackResult.endpoint
-                        continuation = fallbackResult.continuation
-                        _radioChips.value = fallbackResult.radioChips
+                        val plan = SmartAutoQueue.refineRadioInitial(
+                            seed = preloadItem,
+                            initialResult = fallbackResult,
+                        )
+                        endpoint = plan.endpoint
+                        continuation = plan.continuation
+                        _radioChips.value = plan.radioChips
                         retryCount = 0
                         return@withContext Queue.Status(
-                            title = fallbackResult.title,
-                            items = fallbackResult.items.map { it.toMediaItem() },
-                            mediaItemIndex = fallbackResult.currentIndex ?: 0,
+                            title = plan.title,
+                            items = plan.items.map { it.toMediaItem() },
+                            mediaItemIndex = plan.mediaItemIndex,
                         )
                     }
                 } catch (e: Exception) {
@@ -102,14 +125,15 @@ class YouTubeQueue(
     override suspend fun nextPage(): List<MediaItem> {
         return withContext(IO) {
             var lastException: Throwable? = null
-            
+
             for (attempt in 0..maxRetries) {
                 try {
                     val nextResult = YouTube.next(endpoint, continuation).getOrThrow()
                     endpoint = nextResult.endpoint
                     continuation = nextResult.continuation
                     retryCount = 0
-                    return@withContext nextResult.items.map { it.toMediaItem() }
+                    val filtered = SmartAutoQueue.filterAndRefinePage(nextResult.items)
+                    return@withContext filtered.map { it.toMediaItem() }
                 } catch (e: Exception) {
                     lastException = e
                     retryCount++
@@ -124,16 +148,16 @@ class YouTubeQueue(
 
     companion object {
         /**
-         * Creates a radio queue based on a song.
-         * Uses only videoId to let YouTube personalize recommendations based on user's listening history.
+         * Creates a vibe-locked smart radio queue based on a song.
          */
         fun radio(song: MediaMetadata): YouTubeQueue {
             return YouTubeQueue(
-                WatchEndpoint(
+                endpoint = WatchEndpoint(
                     videoId = song.id,
                     playlistId = "RDAMVM${song.id}"
                 ),
-                song
+                preloadItem = song,
+                isSmartRadio = true,
             )
         }
     }

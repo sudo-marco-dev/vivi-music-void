@@ -54,6 +54,7 @@ import com.music.vivi.ui.component.PlayingIndicator
 import com.music.vivi.ui.desktop.desktopContextMenu
 import com.music.vivi.ui.desktop.desktopFocusRing
 import com.music.vivi.ui.desktop.desktopHandCursor
+import com.music.vivi.ui.desktop.rememberSizedImageRequest
 import com.music.vivi.utils.makeTimeString
 
 @Composable
@@ -223,10 +224,7 @@ fun DesktopTrackRow(
         ) {
             if (showThumbnail) {
                 AsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data(thumbnailUrl)
-                        .crossfade(true)
-                        .build(),
+                    model = rememberSizedImageRequest(thumbnailUrl, 40.dp),
                     contentDescription = title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier

@@ -110,10 +110,19 @@ fun DesktopLibrarySidebar(
     val menuState = LocalMenuState.current
     val scope = rememberCoroutineScope()
 
-    val sidebarWidth by animateDpAsState(
+    val animatedWidth by animateDpAsState(
         targetValue = if (effectiveCollapsed) 72.dp else expandedWidth,
+        animationSpec = androidx.compose.animation.core.spring(
+            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
+            stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
+        ),
         label = "desktopSidebarWidth",
     )
+    val sidebarWidth = if (desktopState.isDraggingLeftDivider) {
+        if (effectiveCollapsed) 72.dp else expandedWidth
+    } else {
+        animatedWidth
+    }
 
     val likedCount by database.likedSongsCount().collectAsState(initial = 0)
     val downloadedSongs by remember(database) {
@@ -142,12 +151,7 @@ fun DesktopLibrarySidebar(
     val panelColor = if (pureBlack) Color(0xFF0E0E0E) else MaterialTheme.colorScheme.surfaceContainerLow
 
     val navigateTopLevel: (String) -> Unit = { route ->
-        desktopState.isFullscreenPlayerOpen = false
-        navController.navigate(route) {
-            popUpTo(navController.graph.startDestinationId) { saveState = true }
-            launchSingleTop = true
-            restoreState = true
-        }
+        desktopState.navigateToTopLevel(navController, route)
     }
 
     val navigateDetail: (String) -> Unit = { route ->
@@ -385,7 +389,9 @@ fun DesktopLibrarySidebar(
                                     color = MaterialTheme.colorScheme.onSurface,
                                 ),
                                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .desktopTrackTextFocus(desktopState),
                             )
                         }
                         if (filterQuery.isNotEmpty()) {
@@ -414,6 +420,17 @@ fun DesktopLibrarySidebar(
                         filterQuery.isBlank()
 
                 if (showAutoCollections) {
+                    item(key = "auto_daylist") {
+                        SidebarCollectionItem(
+                            title = stringResource(R.string.daylist_your_daylist),
+                            subtitle = stringResource(R.string.daylist_title),
+                            iconRes = R.drawable.sparks,
+                            gradientColors = listOf(Color(0xFF4B2882), Color(0xFF1DB954)),
+                            selected = currentRoute == "daylist",
+                            collapsed = effectiveCollapsed,
+                            onClick = { navigateDetail("daylist") },
+                        )
+                    }
                     if (showLikedPlaylist) {
                         item(key = "auto_liked") {
                             SidebarCollectionItem(
@@ -727,7 +744,7 @@ private fun SidebarMediaRow(
         ) {
             if (!thumbnailUrl.isNullOrBlank()) {
                 AsyncImage(
-                    model = thumbnailUrl,
+                    model = rememberSizedImageRequest(thumbnailUrl, 44.dp),
                     contentDescription = title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),

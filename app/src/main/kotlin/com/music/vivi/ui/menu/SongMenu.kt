@@ -799,6 +799,38 @@ fun SongMenu(
                             }
                         )
                     )
+                    song.artists.firstOrNull()?.let { primaryArtist ->
+                        add(
+                            Material3MenuItemData(
+                                title = { Text(text = stringResource(R.string.dont_play_this_artist)) },
+                                description = { Text(text = primaryArtist.name) },
+                                icon = {
+                                    Icon(
+                                        painter = painterResource(R.drawable.block),
+                                        contentDescription = null,
+                                    )
+                                },
+                                onClick = {
+                                    coroutineScope.launch(Dispatchers.IO) {
+                                        com.music.vivi.utils.PureMusicFilter.blockArtist(
+                                            context = context,
+                                            artistId = primaryArtist.id,
+                                            artistName = primaryArtist.name,
+                                        )
+                                        withContext(Dispatchers.Main) {
+                                            playerConnection.removeArtistFromQueue(primaryArtist.id, primaryArtist.name)
+                                            android.widget.Toast.makeText(
+                                                context,
+                                                context.getString(R.string.blocked_artist_toast, primaryArtist.name),
+                                                android.widget.Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
+                                    }
+                                    onDismiss()
+                                }
+                            )
+                        )
+                    }
                 }
             )
         }

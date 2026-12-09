@@ -293,15 +293,21 @@ class HomeViewModel @Inject constructor(
 
     private suspend fun getDailyDiscover() {
         android.util.Log.d("DailyDiscover", "getDailyDiscover started")
-        val hideVideoSongs = context.dataStore.get(HideVideoSongsKey, false)
-        val likedSongs = database.likedSongsByCreateDateAsc().first()
-        
+        val config = com.music.vivi.utils.PureMusicFilter.getConfig(context)
+        val likedSongs = com.music.vivi.utils.PureMusicFilter.filterLocalSongs(
+            database.likedSongsByCreateDateAsc().first(),
+            config,
+        )
+
         var seeds = likedSongs.shuffled().distinctBy { it.id }.take(5)
         android.util.Log.d("DailyDiscover", "Liked seeds count: ${seeds.size}")
-        
+
         if (seeds.isEmpty()) {
             // First fallback: Recent listening history
-            seeds = database.events().first().map { it.song }.shuffled().distinctBy { it.id }.take(5)
+            seeds = com.music.vivi.utils.PureMusicFilter.filterLocalSongs(
+                database.events().first().map { it.song },
+                config,
+            ).shuffled().distinctBy { it.id }.take(5)
             android.util.Log.d("DailyDiscover", "History seeds count: ${seeds.size}")
         }
 
@@ -312,7 +318,7 @@ class HomeViewModel @Inject constructor(
             com.music.innertube.YouTube.searchSummary("top songs").onSuccess { result ->
                 val songs = result.summaries.flatMap { it.items }.filterIsInstance<com.music.innertube.models.SongItem>()
                 android.util.Log.d("DailyDiscover", "Backend search returned ${songs.size} SongItems")
-                songs.filter { !hideVideoSongs || !it.isVideoSong }.shuffled().take(5).forEach { song ->
+                com.music.vivi.utils.PureMusicFilter.filterSongItems(songs, config).shuffled().take(5).forEach { song ->
                     fallbackSeeds.add(
                         Song(
                             song = com.music.vivi.db.entities.SongEntity(
@@ -345,12 +351,8 @@ class HomeViewModel @Inject constructor(
                 launch(Dispatchers.IO) {
                     val nextResult = com.music.innertube.YouTube.next(com.music.innertube.models.WatchEndpoint(videoId = seed.id)).getOrNull()
                     if (nextResult != null && nextResult.items.isNotEmpty()) {
-                        val recommendations = nextResult.items
-                            .filter { item ->
-                                if (hideVideoSongs && item.isVideoSong) return@filter false
-                                if (item.explicit) return@filter false
-                                true
-                            }
+                        val recommendations = com.music.vivi.utils.PureMusicFilter
+                            .filterSongItems(nextResult.items, config)
                             .shuffled()
 
                         // Simple check to avoid immediate duplicate of seed
@@ -387,17 +389,23 @@ class HomeViewModel @Inject constructor(
         val t0 = System.currentTimeMillis()
         android.util.Log.d("QP_TIMING", "[Phase1] getQuickPicksLocal() START")
 
-        val hideVideoSongs = context.dataStore.get(HideVideoSongsKey, false)
+        val config = com.music.vivi.utils.PureMusicFilter.getConfig(context)
         android.util.Log.d("QP_TIMING", "[Phase1] prefs read in ${System.currentTimeMillis() - t0}ms")
 
         when (quickPicksEnum.first()) {
             QuickPicks.QUICK_PICKS -> {
                 val tRelated = System.currentTimeMillis()
-                val relatedSongs = database.quickPicks().first().filterVideoSongs(hideVideoSongs)
+                val relatedSongs = com.music.vivi.utils.PureMusicFilter.filterLocalSongs(
+                    database.quickPicks().first(),
+                    config,
+                )
                 android.util.Log.d("QP_TIMING", "[Phase1] quickPicks DB query: ${System.currentTimeMillis() - tRelated}ms | count=${relatedSongs.size}")
 
                 val tForgotten = System.currentTimeMillis()
-                val forgotten = database.forgottenFavorites().first().filterVideoSongs(hideVideoSongs).take(8)
+                val forgotten = com.music.vivi.utils.PureMusicFilter.filterLocalSongs(
+                    database.forgottenFavorites().first(),
+                    config,
+                ).take(8)
                 android.util.Log.d("QP_TIMING", "[Phase1] forgottenFavorites DB query: ${System.currentTimeMillis() - tForgotten}ms | count=${forgotten.size}")
 
                 // Only local sources — no network calls here
@@ -406,54 +414,44 @@ class HomeViewModel @Inject constructor(
                     .shuffled()
                     .take(20)
 
-                // ── Fallback Tier 1: liked songs ──────────────────────────────────────
-                // quickPicks uses related_song_map which is empty until songs are played
-                // via the related pipeline. Fall back to liked songs for new/fresh users.
+                // Fallback Tier 1: liked songs
                 if (combined.isEmpty()) {
-                    val tLiked = System.currentTimeMillis()
-                    val likedSongs = database.likedSongsByCreateDateAsc().first()
-                        .filterVideoSongs(hideVideoSongs).shuffled().take(20)
-                    android.util.Log.d("QP_TIMING", "[Phase1][FALLBACK-1] liked songs: ${System.currentTimeMillis() - tLiked}ms | count=${likedSongs.size}")
+                    val likedSongs = com.music.vivi.utils.PureMusicFilter.filterLocalSongs(
+                        database.likedSongsByCreateDateAsc().first(),
+                        config,
+                    ).shuffled().take(20)
                     combined = likedSongs
                 }
 
-                // ── Fallback Tier 2: most-played songs (any time window) ───────────────
-                // If user has neither related nor liked songs, use play history.
+                // Fallback Tier 2: most-played songs
                 if (combined.isEmpty()) {
-                    val tPlayed = System.currentTimeMillis()
                     val fromTimeStamp = System.currentTimeMillis() - 86400000L * 365 // past year
-                    val mostPlayed = database.mostPlayedSongs(fromTimeStamp, limit = 20).first()
-                        .filterVideoSongs(hideVideoSongs).shuffled().take(20)
-                    android.util.Log.d("QP_TIMING", "[Phase1][FALLBACK-2] mostPlayed songs: ${System.currentTimeMillis() - tPlayed}ms | count=${mostPlayed.size}")
+                    val mostPlayed = com.music.vivi.utils.PureMusicFilter.filterLocalSongs(
+                        database.mostPlayedSongs(fromTimeStamp, limit = 30).first(),
+                        config,
+                    ).shuffled().take(20)
                     combined = mostPlayed
                 }
 
-                // ── Fallback Tier 3: any song in library ─────────────────────────────
-                // Last resort — at minimum show something from the library.
+                // Fallback Tier 3: any song in library
                 if (combined.isEmpty()) {
-                    val tLib = System.currentTimeMillis()
-                    val librarySongs = database.songsByCreateDateAsc().first()
-                        .filterVideoSongs(hideVideoSongs).shuffled().take(20)
-                    android.util.Log.d("QP_TIMING", "[Phase1][FALLBACK-3] library songs: ${System.currentTimeMillis() - tLib}ms | count=${librarySongs.size}")
+                    val librarySongs = com.music.vivi.utils.PureMusicFilter.filterLocalSongs(
+                        database.songsByCreateDateAsc().first(),
+                        config,
+                    ).shuffled().take(20)
                     combined = librarySongs
                 }
-
-                android.util.Log.d("QP_TIMING", "[Phase1] final source for combined: ${combined.size} songs")
 
                 quickPicks.value = combined.ifEmpty { relatedSongs.shuffled().take(20) }
                 android.util.Log.d("QP_TIMING", "[Phase1] quickPicks.value SET with ${quickPicks.value?.size} items — total elapsed ${System.currentTimeMillis() - t0}ms")
             }
             QuickPicks.LAST_LISTEN -> {
-                val tEvent = System.currentTimeMillis()
                 val song = database.events().first().firstOrNull()?.song
-                android.util.Log.d("QP_TIMING", "[Phase1][LAST_LISTEN] events query: ${System.currentTimeMillis() - tEvent}ms | recentSong=${song?.id}")
-
                 if (song != null && database.hasRelatedSongs(song.id)) {
-                    val tRelated = System.currentTimeMillis()
-                    quickPicks.value = database.getRelatedSongs(song.id).first().filterVideoSongs(hideVideoSongs).shuffled().take(20)
-                    android.util.Log.d("QP_TIMING", "[Phase1][LAST_LISTEN] relatedSongs query: ${System.currentTimeMillis() - tRelated}ms | count=${quickPicks.value?.size}")
-                } else {
-                    android.util.Log.w("QP_TIMING", "[Phase1][LAST_LISTEN] no related songs found for song=${song?.id} — quickPicks stays null")
+                    quickPicks.value = com.music.vivi.utils.PureMusicFilter.filterLocalSongs(
+                        database.getRelatedSongs(song.id).first(),
+                        config,
+                    ).shuffled().take(20)
                 }
             }
         }
@@ -465,60 +463,32 @@ class HomeViewModel @Inject constructor(
      * them into the already-displayed local quick picks list, silently in background.
      */
     private suspend fun enrichQuickPicksFromNetwork() {
-        val t0 = System.currentTimeMillis()
-        android.util.Log.d("QP_TIMING", "[Phase2] enrichQuickPicksFromNetwork() START — quickPicks already has ${quickPicks.value?.size} items")
+        val config = com.music.vivi.utils.PureMusicFilter.getConfig(context)
+        if (quickPicksEnum.first() != QuickPicks.QUICK_PICKS) return
 
-        val hideVideoSongs = context.dataStore.get(HideVideoSongsKey, false)
-        if (quickPicksEnum.first() != QuickPicks.QUICK_PICKS) {
-            android.util.Log.d("QP_TIMING", "[Phase2] skipped — mode is not QUICK_PICKS")
-            return
-        }
-
-        val recentSong = database.events().first().firstOrNull()?.song
-        if (recentSong == null) {
-            android.util.Log.w("QP_TIMING", "[Phase2] no recent song in events — skipping network enrichment")
-            return
-        }
-        android.util.Log.d("QP_TIMING", "[Phase2] seed song=${recentSong.id} (${recentSong.title})")
-
-        val tNext = System.currentTimeMillis()
+        val recentSong = database.events().first().firstOrNull()?.song ?: return
         val ytSimilarSongs = mutableListOf<Song>()
-        val endpoint = YouTube.next(WatchEndpoint(videoId = recentSong.id)).getOrNull()?.relatedEndpoint
-        android.util.Log.d("QP_TIMING", "[Phase2] YouTube.next() took ${System.currentTimeMillis() - tNext}ms | endpoint=${endpoint?.browseId}")
+        val endpoint = YouTube.next(WatchEndpoint(videoId = recentSong.id)).getOrNull()?.relatedEndpoint ?: return
 
-        if (endpoint == null) {
-            android.util.Log.w("QP_TIMING", "[Phase2] no relatedEndpoint returned — skipping")
-            return
-        }
-
-        val tRelated = System.currentTimeMillis()
         YouTube.related(endpoint).onSuccess { page ->
-            android.util.Log.d("QP_TIMING", "[Phase2] YouTube.related() took ${System.currentTimeMillis() - tRelated}ms | page.songs=${page.songs.size}")
-            page.songs.take(10).forEach { ytSong ->
+            com.music.vivi.utils.PureMusicFilter.filterSongItems(page.songs, config).take(10).forEach { ytSong ->
                 val localSong = database.song(ytSong.id).first() ?: run {
                     database.insert(ytSong.toMediaMetadata())
                     database.song(ytSong.id).first()
                 }
-                if (localSong != null && (!hideVideoSongs || !localSong.song.isVideo)) {
+                if (localSong != null && com.music.vivi.utils.PureMusicFilter.isSongAllowed(localSong, config)) {
                     ytSimilarSongs.add(localSong)
                 }
             }
-        }.onFailure {
-            android.util.Log.e("QP_TIMING", "[Phase2] YouTube.related() FAILED after ${System.currentTimeMillis() - tRelated}ms", it)
         }
 
         if (ytSimilarSongs.isNotEmpty()) {
-            // Merge enriched network songs into the already-visible local list
             val existing = quickPicks.value.orEmpty()
             quickPicks.value = (existing + ytSimilarSongs)
                 .distinctBy { it.id }
                 .shuffled()
                 .take(20)
-            android.util.Log.d("QP_TIMING", "[Phase2] quickPicks enriched → ${quickPicks.value?.size} items total")
-        } else {
-            android.util.Log.w("QP_TIMING", "[Phase2] no new local matches from YT results — quickPicks unchanged")
         }
-        android.util.Log.d("QP_TIMING", "[Phase2] enrichQuickPicksFromNetwork() END — total ${System.currentTimeMillis() - t0}ms")
     }
 
     private suspend fun getCommunityPlaylists() {
@@ -620,49 +590,48 @@ class HomeViewModel @Inject constructor(
      * Guarantees the UI shows real content before any network call is made.
      */
     private suspend fun loadLocalDataPhase() {
-        val t0 = System.currentTimeMillis()
-        android.util.Log.d("QP_TIMING", "[Phase1] loadLocalDataPhase() START")
-
-        val hideVideoSongs = context.dataStore.get(HideVideoSongsKey, false)
+        val config = com.music.vivi.utils.PureMusicFilter.getConfig(context)
 
         // DB-only — no network, publishes quickPicks instantly
         getQuickPicksLocal()
-        android.util.Log.d("QP_TIMING", "[Phase1] getQuickPicksLocal() returned at ${System.currentTimeMillis() - t0}ms — quickPicks=${quickPicks.value?.size} items")
 
-        val tForgotten = System.currentTimeMillis()
-        forgottenFavorites.value = database.forgottenFavorites().first()
-            .filterVideoSongs(hideVideoSongs).shuffled().take(20)
-        android.util.Log.d("QP_TIMING", "[Phase1] forgottenFavorites loaded in ${System.currentTimeMillis() - tForgotten}ms")
+        forgottenFavorites.value = com.music.vivi.utils.PureMusicFilter.filterLocalSongs(
+            database.forgottenFavorites().first(),
+            config,
+        ).shuffled().take(20)
 
         val fromTimeStamp = System.currentTimeMillis() - 86400000L * 7 * 2
-        val tKeep = System.currentTimeMillis()
-        val keepListeningSongs = database.mostPlayedSongs(fromTimeStamp, limit = 15, offset = 5).first()
-            .filterVideoSongs(hideVideoSongs).shuffled().take(10)
+        val keepListeningSongs = com.music.vivi.utils.PureMusicFilter.filterLocalSongs(
+            database.mostPlayedSongs(fromTimeStamp, limit = 20, offset = 5).first(),
+            config,
+        ).shuffled().take(10)
         val keepListeningAlbums = database.mostPlayedAlbums(fromTimeStamp, limit = 8, offset = 2).first()
-            .filter { it.album.thumbnailUrl != null }.shuffled().take(5)
+            .filter {
+                it.album.thumbnailUrl != null &&
+                    com.music.vivi.utils.PureMusicFilter.isLocalItemAllowed(it, config)
+            }.shuffled().take(5)
         val keepListeningArtists = database.mostPlayedArtists(fromTimeStamp).first()
-            .filter { it.artist.isYouTubeArtist && it.artist.thumbnailUrl != null }.shuffled().take(5)
+            .filter {
+                it.artist.isYouTubeArtist && it.artist.thumbnailUrl != null &&
+                    com.music.vivi.utils.PureMusicFilter.isLocalItemAllowed(it, config)
+            }.shuffled().take(5)
         keepListening.value = (keepListeningSongs + keepListeningAlbums + keepListeningArtists).shuffled()
-        android.util.Log.d("QP_TIMING", "[Phase1] keepListening loaded in ${System.currentTimeMillis() - tKeep}ms")
 
         allLocalItems.value = (quickPicks.value.orEmpty() + forgottenFavorites.value.orEmpty() + keepListening.value.orEmpty())
             .filter { it is Song || it is Album }
-
-        android.util.Log.d("QP_TIMING", "[Phase1] loadLocalDataPhase() END — total ${System.currentTimeMillis() - t0}ms — quickPicks is ${if (quickPicks.value.isNullOrEmpty()) "EMPTY ⚠️" else "OK (${quickPicks.value?.size} items) ✓"}")
     }
 
     /**
      * Fetches all three recommendation sources (artists, songs, albums) concurrently
-     * using async/awaitAll, replacing the previous sequential mapNotNull chains.
+     * using async/awaitAll.
      */
     private suspend fun loadSimilarRecommendations() {
-        val hideExplicit = context.dataStore.get(HideExplicitKey, false)
-        val hideVideoSongs = context.dataStore.get(HideVideoSongsKey, false)
+        val config = com.music.vivi.utils.PureMusicFilter.getConfig(context)
         val fromTimeStamp = System.currentTimeMillis() - 86400000L * 7 * 2
 
         coroutineScope {
             val artistDeferreds = database.mostPlayedArtists(fromTimeStamp, limit = 15).first()
-                .filter { it.artist.isYouTubeArtist }
+                .filter { it.artist.isYouTubeArtist && com.music.vivi.utils.PureMusicFilter.isLocalItemAllowed(it, config) }
                 .shuffled().take(4)
                 .map { artist ->
                     async(Dispatchers.IO) {
@@ -672,10 +641,7 @@ class HomeViewModel @Inject constructor(
                         }
                         SimilarRecommendation(
                             title = artist,
-                            items = items
-                                .distinctBy { item -> item.id }
-                                .filterExplicit(hideExplicit)
-                                .filterVideoSongs(hideVideoSongs)
+                            items = com.music.vivi.utils.PureMusicFilter.filterYTItems(items.distinctBy { item -> item.id }, config)
                                 .shuffled()
                                 .take(12)
                                 .ifEmpty { return@async null }
@@ -684,7 +650,7 @@ class HomeViewModel @Inject constructor(
                 }
 
             val songDeferreds = database.mostPlayedSongs(fromTimeStamp, limit = 15).first()
-                .filter { it.album != null }
+                .filter { it.album != null && com.music.vivi.utils.PureMusicFilter.isSongAllowed(it, config) }
                 .shuffled().take(3)
                 .map { song ->
                     async(Dispatchers.IO) {
@@ -693,21 +659,20 @@ class HomeViewModel @Inject constructor(
                         val page = YouTube.related(endpoint).getOrNull() ?: return@async null
                         SimilarRecommendation(
                             title = song,
-                            items = (page.songs.shuffled().take(10) +
+                            items = com.music.vivi.utils.PureMusicFilter.filterYTItems(
+                                (page.songs.shuffled().take(10) +
                                     page.albums.shuffled().take(5) +
                                     page.artists.shuffled().take(3) +
                                     page.playlists.shuffled().take(3))
-                                .distinctBy { it.id }
-                                .filterExplicit(hideExplicit)
-                                .filterVideoSongs(hideVideoSongs)
-                                .shuffled()
-                                .ifEmpty { return@async null }
+                                    .distinctBy { it.id },
+                                config,
+                            ).shuffled().ifEmpty { return@async null }
                         )
                     }
                 }
 
             val albumDeferreds = database.mostPlayedAlbums(fromTimeStamp, limit = 10).first()
-                .filter { it.album.thumbnailUrl != null }
+                .filter { it.album.thumbnailUrl != null && com.music.vivi.utils.PureMusicFilter.isLocalItemAllowed(it, config) }
                 .shuffled().take(2)
                 .map { album ->
                     async(Dispatchers.IO) {
@@ -722,10 +687,7 @@ class HomeViewModel @Inject constructor(
                         }
                         SimilarRecommendation(
                             title = album,
-                            items = items
-                                .distinctBy { it.id }
-                                .filterExplicit(hideExplicit)
-                                .filterVideoSongs(hideVideoSongs)
+                            items = com.music.vivi.utils.PureMusicFilter.filterYTItems(items.distinctBy { it.id }, config)
                                 .shuffled()
                                 .take(10)
                                 .ifEmpty { return@async null }
@@ -740,17 +702,11 @@ class HomeViewModel @Inject constructor(
 
     /**
      * Phase 2: Fires all network sections concurrently.
-     * Because isLoading is already false, each section streams into the UI
-     * as its data arrives — no spinner blocking the user.
      */
     private suspend fun loadNetworkDataPhase() {
-        val hideExplicit = context.dataStore.get(HideExplicitKey, false)
-        val hideVideoSongs = context.dataStore.get(HideVideoSongsKey, false)
-        val hideYoutubeShorts = context.dataStore.get(HideYoutubeShortsKey, false)
+        val config = com.music.vivi.utils.PureMusicFilter.getConfig(context)
 
         coroutineScope {
-            // Enrich Quick Picks with network-similar songs in background
-            // (local picks are already visible from Phase 1)
             launch(Dispatchers.IO) { enrichQuickPicksFromNetwork() }
             launch(Dispatchers.IO) { getDailyDiscover() }
             launch(Dispatchers.IO) { getCommunityPlaylists() }
@@ -758,64 +714,42 @@ class HomeViewModel @Inject constructor(
             launch(Dispatchers.IO) {
                 YouTube.home().onSuccess { initialPage ->
                     val initialCnrSection = initialPage.sections.find { it.title.contains("cover", true) && it.title.contains("remix", true) }
-                    if (initialCnrSection != null) {
-                        val filteredItems = initialCnrSection.items
-                            .filterExplicit(hideExplicit)
-                            .filterYoutubeShorts(hideYoutubeShorts)
+                    if (initialCnrSection != null && !config.blockCovers) {
+                        val filteredItems = com.music.vivi.utils.PureMusicFilter.filterYTItems(initialCnrSection.items, config)
                         if (filteredItems.isNotEmpty()) {
                             coversAndRemixes.value = initialCnrSection.copy(items = filteredItems)
                         }
-                    } else {
-                        // Force fetch backend if not returned in initial home page natively
+                    } else if (!config.blockCovers) {
                         launch(Dispatchers.IO) { loadFallbackCoversAndRemixes() }
+                    } else {
+                        coversAndRemixes.value = null
                     }
 
-                    // Set initial home structure so UI resolves instantly
-                    homePage.value = initialPage.copy(
-                        sections = initialPage.sections.mapNotNull { section ->
-                            if (section == initialCnrSection) return@mapNotNull null
-                            val filteredItems = section.items
-                                .filterExplicit(hideExplicit)
-                                .filterVideoSongs(hideVideoSongs)
-                                .filterYoutubeShorts(hideYoutubeShorts)
-                            if (filteredItems.isEmpty()) null else section.copy(items = filteredItems)
-                        }
+                    val filteredHome = com.music.vivi.utils.PureMusicFilter.filterHomePage(initialPage, config)
+                    homePage.value = filteredHome.copy(
+                        sections = filteredHome.sections.filterNot { it.title.equals(initialCnrSection?.title, ignoreCase = true) }
                     )
-                    
-                    // Asynchronously fetch continuations if "Quick picks" is missing 
-                    // This way it won't block the rest of the home sections from rendering!
+
                     launch(Dispatchers.IO) {
-                        var hasQuickPicks = initialPage.sections.any {
-                            it.title.equals("Quick picks", ignoreCase = true) ||
-                            it.label?.contains("START RADIO", ignoreCase = true) == true ||
-                            (it.items.isNotEmpty() && it.items.all { item -> item is SongItem } && it.label != null)
-                        }
                         var currentContinuation = initialPage.continuation
                         var fetchCount = 0
-                        
+
                         while (currentContinuation != null && fetchCount < 2) {
                             val nextSectionsResponse = YouTube.home(currentContinuation).getOrNull() ?: break
-                            
+
                             val nextCnrSection = nextSectionsResponse.sections.find { it.title.contains("cover", true) && it.title.contains("remix", true) }
-                            if (nextCnrSection != null && coversAndRemixes.value == null) {
-                                val filteredItems = nextCnrSection.items.filterExplicit(hideExplicit).filterYoutubeShorts(hideYoutubeShorts)
+                            if (nextCnrSection != null && coversAndRemixes.value == null && !config.blockCovers) {
+                                val filteredItems = com.music.vivi.utils.PureMusicFilter.filterYTItems(nextCnrSection.items, config)
                                 if (filteredItems.isNotEmpty()) coversAndRemixes.value = nextCnrSection.copy(items = filteredItems)
                             }
 
-                            homePage.value = nextSectionsResponse.copy(
+                            val filteredNext = com.music.vivi.utils.PureMusicFilter.filterHomePage(nextSectionsResponse, config)
+                            homePage.value = filteredNext.copy(
                                 chips = homePage.value?.chips,
-                                sections = (homePage.value?.sections.orEmpty() + nextSectionsResponse.sections).mapNotNull { section ->
-                                    if (section == nextCnrSection) return@mapNotNull null
-                                    val filteredItems = section.items.filterExplicit(hideExplicit).filterVideoSongs(hideVideoSongs).filterYoutubeShorts(hideYoutubeShorts)
-                                    if (filteredItems.isEmpty()) null else section.copy(items = filteredItems)
-                                }
+                                sections = (homePage.value?.sections.orEmpty() + filteredNext.sections)
+                                    .filterNot { it.title.equals(nextCnrSection?.title, ignoreCase = true) }
                             )
-                            
-                            hasQuickPicks = nextSectionsResponse.sections.any {
-                                it.title.equals("Quick picks", ignoreCase = true) ||
-                                it.label?.contains("START RADIO", ignoreCase = true) == true ||
-                                (it.items.isNotEmpty() && it.items.all { item -> item is SongItem } && it.label != null)
-                            }
+
                             currentContinuation = nextSectionsResponse.continuation
                             fetchCount++
                         }
@@ -825,7 +759,7 @@ class HomeViewModel @Inject constructor(
             launch(Dispatchers.IO) {
                 YouTube.explore().onSuccess { page ->
                     explorePage.value = page.copy(
-                        newReleaseAlbums = page.newReleaseAlbums.filterExplicit(hideExplicit)
+                        newReleaseAlbums = com.music.vivi.utils.PureMusicFilter.filterYTItems(page.newReleaseAlbums, config).filterIsInstance()
                     )
                 }.onFailure { reportException(it) }
             }
@@ -834,50 +768,38 @@ class HomeViewModel @Inject constructor(
             }
         }
 
-        // Update combined YT items once all network data has settled
         allYtItems.value = similarRecommendations.value?.flatMap { it.items }.orEmpty() +
                 homePage.value?.sections?.flatMap { it.items }.orEmpty()
     }
 
     private suspend fun load() {
-        val t0 = System.currentTimeMillis()
-        android.util.Log.d("QP_TIMING", "========================================")
-        android.util.Log.d("QP_TIMING", "load() START — isLoading=true")
-
         isLoading.value = true
-
-        // Phase 1: Local DB only — UI renders immediately after this
         loadLocalDataPhase()
         isLoading.value = false
-        android.util.Log.d("QP_TIMING", "load() Phase1 complete at ${System.currentTimeMillis() - t0}ms — isLoading=false — quickPicks=${quickPicks.value?.size} items")
-        android.util.Log.d("QP_TIMING", ">>> UI should now show Quick Picks at this point <<<")
-
-        // Phase 2: All network sections in parallel — streams in progressively
         loadNetworkDataPhase()
-        android.util.Log.d("QP_TIMING", "load() Phase2 complete at ${System.currentTimeMillis() - t0}ms — total load done")
-        android.util.Log.d("QP_TIMING", "========================================")
     }
 
     private val _isLoadingMore = MutableStateFlow(false)
     private suspend fun loadFallbackCoversAndRemixes() {
+        val config = com.music.vivi.utils.PureMusicFilter.getConfig(context)
+        if (config.blockCovers) {
+            coversAndRemixes.value = null
+            return
+        }
         YouTube.searchSummary("music covers and remixes").onSuccess { result ->
             val songs = result.summaries.find { it.title == "Songs" }?.items?.filterIsInstance<SongItem>().orEmpty()
-            val videos = result.summaries.find { it.title == "Videos" }?.items?.filterIsInstance<SongItem>().orEmpty()
-            
-            // Aggressively strip out Podcasts which YT Search often incorrectly mixes in
-            val combined = (songs + videos)
+            val combined = com.music.vivi.utils.PureMusicFilter.filterSongItems(songs, config)
                 .filter { !it.musicVideoType.toString().contains("PODCAST", ignoreCase = true) }
-                .filter { (it.duration ?: 0) < 600 } // Exclude anything longer than 10 minutes
                 .distinctBy { it.id }
                 .shuffled()
-            
+
             if (combined.isNotEmpty()) {
                 coversAndRemixes.value = HomePage.Section(
                     title = "Covers and remixes",
                     label = null,
                     thumbnail = null,
                     endpoint = null,
-                    items = combined.take(20) // max 20 covers like other standard shelves
+                    items = combined.take(20)
                 )
             }
         }.onFailure { reportException(it) }
@@ -885,34 +807,27 @@ class HomeViewModel @Inject constructor(
 
     fun loadMoreYouTubeItems(continuation: String?) {
         if (continuation == null || _isLoadingMore.value) return
-        val hideExplicit = context.dataStore.get(HideExplicitKey, false)
-        val hideVideoSongs = context.dataStore.get(HideVideoSongsKey, false)
-        val hideYoutubeShorts = context.dataStore.get(HideYoutubeShortsKey, false)
-
         viewModelScope.launch(Dispatchers.IO) {
             _isLoadingMore.value = true
+            val config = com.music.vivi.utils.PureMusicFilter.getConfig(context)
             val nextSections = YouTube.home(continuation).getOrNull() ?: run {
                 _isLoadingMore.value = false
                 return@launch
             }
 
             val cnrSection = nextSections.sections.find { it.title.contains("cover", true) && it.title.contains("remix", true) }
-            if (cnrSection != null && coversAndRemixes.value == null) {
-                val filteredItems = cnrSection.items
-                    .filterExplicit(hideExplicit)
-                    .filterYoutubeShorts(hideYoutubeShorts)
+            if (cnrSection != null && coversAndRemixes.value == null && !config.blockCovers) {
+                val filteredItems = com.music.vivi.utils.PureMusicFilter.filterYTItems(cnrSection.items, config)
                 if (filteredItems.isNotEmpty()) {
                     coversAndRemixes.value = cnrSection.copy(items = filteredItems)
                 }
             }
 
-            homePage.value = nextSections.copy(
+            val filteredNext = com.music.vivi.utils.PureMusicFilter.filterHomePage(nextSections, config)
+            homePage.value = filteredNext.copy(
                 chips = homePage.value?.chips,
-                sections = (homePage.value?.sections.orEmpty() + nextSections.sections).mapNotNull { section ->
-                    if (section == cnrSection) return@mapNotNull null
-                    val filteredItems = section.items.filterExplicit(hideExplicit).filterVideoSongs(hideVideoSongs).filterYoutubeShorts(hideYoutubeShorts)
-                    if (filteredItems.isEmpty()) null else section.copy(items = filteredItems)
-                }
+                sections = (homePage.value?.sections.orEmpty() + filteredNext.sections)
+                    .filterNot { it.title.equals(cnrSection?.title, ignoreCase = true) }
             )
             _isLoadingMore.value = false
         }
@@ -931,16 +846,12 @@ class HomeViewModel @Inject constructor(
         }
 
         viewModelScope.launch(Dispatchers.IO) {
-            val hideExplicit = context.dataStore.get(HideExplicitKey, false)
-            val hideVideoSongs = context.dataStore.get(HideVideoSongsKey, false)
-            val hideYoutubeShorts = context.dataStore.get(HideYoutubeShortsKey, false)
+            val config = com.music.vivi.utils.PureMusicFilter.getConfig(context)
             val nextSections = YouTube.home(params = chip.endpoint?.params).getOrNull() ?: return@launch
+            val filtered = com.music.vivi.utils.PureMusicFilter.filterHomePage(nextSections, config)
 
-            homePage.value = nextSections.copy(
+            homePage.value = filtered.copy(
                 chips = homePage.value?.chips,
-                sections = nextSections.sections.map { section ->
-                    section.copy(items = section.items.filterExplicit(hideExplicit).filterVideoSongs(hideVideoSongs).filterYoutubeShorts(hideYoutubeShorts))
-                }
             )
             selectedChip.value = chip
         }
@@ -1080,15 +991,12 @@ class HomeViewModel @Inject constructor(
                 }
         }
 
-        // Listen for HideYoutubeShorts preference changes and reload account playlists instantly
+        // Reactively refresh Home feeds when PureMusicConfig / blocked artists change
         viewModelScope.launch(Dispatchers.IO) {
-            context.dataStore.data
-                .map { it[HideYoutubeShortsKey] ?: false }
-                .distinctUntilChanged()
+            com.music.vivi.utils.PureMusicFilter.observeConfig(context)
+                .drop(1)
                 .collect {
-                    if (YouTube.cookie != null && accountPlaylists.value != null) {
-                        loadAccountPlaylists()
-                    }
+                    load()
                 }
         }
     }

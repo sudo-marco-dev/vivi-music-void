@@ -56,6 +56,26 @@ enum class DesktopModePreference {
 val DesktopModePreferenceKey = stringPreferencesKey("desktopModePreference")
 val DesktopSidebarCollapsedKey = booleanPreferencesKey("desktopSidebarCollapsed")
 val DesktopRightPanelTabKey = stringPreferencesKey("desktopRightPanelTab")
+val DesktopLeftSidebarWidthKey = floatPreferencesKey("desktopLeftSidebarWidthDp")
+val DesktopRightPanelWidthKey = floatPreferencesKey("desktopRightPanelWidthDp")
+
+// Daylist
+val DaylistCacheJsonKey = stringPreferencesKey("daylistCacheJson")
+
+// Vivi Connect (Local Wi-Fi Remote Control)
+val ViviConnectHostEnabledKey = booleanPreferencesKey("viviConnectHostEnabled")
+val ViviConnectDeviceNameKey = stringPreferencesKey("viviConnectDeviceName")
+val ViviConnectTrustedDevicesKey = stringSetPreferencesKey("viviConnectTrustedDevices")
+val ViviConnectDeviceIdKey = stringPreferencesKey("viviConnectDeviceId")
+
+// Pure Music Filter ("Spotify Mode")
+val PureMusicModeKey = booleanPreferencesKey("pureMusicMode")
+val PureMusicBlockSpeedEditsKey = booleanPreferencesKey("pureMusicBlockSpeedEdits")
+val PureMusicBlockCoversKey = booleanPreferencesKey("pureMusicBlockCovers")
+val PureMusicAllowOfficialRemixesLiveKey = booleanPreferencesKey("pureMusicAllowOfficialRemixesLive")
+val PureMusicMaxTrackMinutesKey = intPreferencesKey("pureMusicMaxTrackMinutes")
+val BlockedArtistIdsKey = stringSetPreferencesKey("blockedArtistIds")
+val BlockedArtistNamesKey = stringSetPreferencesKey("blockedArtistNames")
 
 enum class DensityScale(val value: Float) {
     EXTRA_LARGE(1.50f),

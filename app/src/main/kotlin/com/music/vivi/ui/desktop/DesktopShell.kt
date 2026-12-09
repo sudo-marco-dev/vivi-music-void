@@ -7,11 +7,15 @@ package com.music.vivi.ui.desktop
 
 import android.app.Activity
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -75,6 +80,7 @@ fun DesktopShell(
             currentRoute == Screens.Home.route ||
             currentRoute == Screens.Search.route ||
             currentRoute == Screens.Library.route ||
+            currentRoute == "daylist" ||
             currentRoute.startsWith("search/") ||
             currentRoute.startsWith("album/") ||
             currentRoute == "artist/{artistId}" ||
@@ -118,12 +124,17 @@ fun DesktopShell(
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp),
             ) {
-                val expandedSidebarWidth = if (maxWidth >= 1180.dp) 260.dp else 220.dp
                 val effectiveSidebarCollapsed = desktopState.isSidebarCollapsed ||
-                    (maxWidth < 1100.dp && desktopState.rightPaneTab != DesktopRightPaneTab.NONE)
+                    (maxWidth < 980.dp && desktopState.rightPaneTab != DesktopRightPaneTab.NONE)
+                val paneSpringSpec = remember {
+                    spring<IntSize>(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow,
+                    )
+                }
 
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(0.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     DesktopLibrarySidebar(
@@ -132,8 +143,15 @@ fun DesktopShell(
                         currentRouteArgumentsRoute = desktopState.navHistory.currentResolvedRoute,
                         desktopState = desktopState,
                         effectiveCollapsed = effectiveSidebarCollapsed,
-                        expandedWidth = expandedSidebarWidth,
+                        expandedWidth = desktopState.leftSidebarWidthDp,
                         pureBlack = pureBlack,
+                    )
+
+                    DesktopPaneSplitter(
+                        onDragStart = { desktopState.onLeftDividerDragStart() },
+                        onDragDeltaDp = { deltaDp -> desktopState.onLeftDividerDrag(deltaDp) },
+                        onDragEnd = { desktopState.onLeftDividerDragEnd() },
+                        onDoubleClickReset = { desktopState.resetLeftDividerWidth() },
                     )
 
                     Surface(
@@ -146,7 +164,13 @@ fun DesktopShell(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .nestedScroll(topAppBarScrollBehavior.nestedScrollConnection),
+                                .then(
+                                    if (!usesCustomDesktopHeader) {
+                                        Modifier.nestedScroll(topAppBarScrollBehavior.nestedScrollConnection)
+                                    } else {
+                                        Modifier
+                                    }
+                                ),
                         ) {
                             CompositionLocalProvider(
                                 LocalPlayerAwareWindowInsets provides desktopAwareInsets,
@@ -154,10 +178,16 @@ fun DesktopShell(
                                 NavHost(
                                     navController = navController,
                                     startDestination = startDestination,
-                                    enterTransition = { fadeIn(tween(180)) },
-                                    exitTransition = { fadeOut(tween(150)) },
-                                    popEnterTransition = { fadeIn(tween(180)) },
-                                    popExitTransition = { fadeOut(tween(150)) },
+                                    enterTransition = {
+                                        fadeIn(tween(150)) + slideInVertically(tween(150)) { (it * 0.02f).toInt() }
+                                    },
+                                    exitTransition = { fadeOut(tween(120)) },
+                                    popEnterTransition = {
+                                        fadeIn(tween(150)) + slideInVertically(tween(150)) { -(it * 0.02f).toInt() }
+                                    },
+                                    popExitTransition = {
+                                        fadeOut(tween(120)) + slideOutVertically(tween(120)) { (it * 0.02f).toInt() }
+                                    },
                                 ) {
                                     navigationBuilder(
                                         navController = navController,
@@ -189,14 +219,22 @@ fun DesktopShell(
 
                     AnimatedVisibility(
                         visible = desktopState.rightPaneTab != DesktopRightPaneTab.NONE,
-                        enter = expandHorizontally(tween(200)) + fadeIn(tween(200)),
-                        exit = shrinkHorizontally(tween(180)) + fadeOut(tween(150)),
+                        enter = expandHorizontally(paneSpringSpec) + fadeIn(tween(160)),
+                        exit = shrinkHorizontally(paneSpringSpec) + fadeOut(tween(120)),
                     ) {
-                        DesktopRightPanel(
-                            navController = navController,
-                            desktopState = desktopState,
-                            pureBlack = pureBlack,
-                        )
+                        Row(modifier = Modifier.fillMaxHeight()) {
+                            DesktopPaneSplitter(
+                                onDragStart = { desktopState.onRightDividerDragStart() },
+                                onDragDeltaDp = { deltaDp -> desktopState.onRightDividerDrag(-deltaDp) },
+                                onDragEnd = { desktopState.onRightDividerDragEnd() },
+                                onDoubleClickReset = { desktopState.resetRightDividerWidth() },
+                            )
+                            DesktopRightPanel(
+                                navController = navController,
+                                desktopState = desktopState,
+                                pureBlack = pureBlack,
+                            )
+                        }
                     }
                 }
             }

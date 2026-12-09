@@ -216,6 +216,7 @@ fun DesktopAlbumScreen(
     val context = LocalContext.current
     val database = LocalDatabase.current
     val downloadUtil = LocalDownloadUtil.current
+    val downloads by downloadUtil.downloads.collectAsState()
     val playerConnection = LocalPlayerConnection.current ?: return
     val menuState = LocalMenuState.current
 
@@ -408,7 +409,7 @@ fun DesktopAlbumScreen(
                 items = filteredSongs,
                 key = { _, song -> "desktop_album_song_${song.id}" },
             ) { index, song ->
-                val download by downloadUtil.getDownload(song.id).collectAsState(initial = null)
+                val download = downloads[song.id]
                 val isSelected = song.id in selection
 
                 DesktopTrackRow(
@@ -527,6 +528,7 @@ fun DesktopLocalPlaylistScreen(
     val context = LocalContext.current
     val database = LocalDatabase.current
     val downloadUtil = LocalDownloadUtil.current
+    val downloads by downloadUtil.downloads.collectAsState()
     val playerConnection = LocalPlayerConnection.current ?: return
     val menuState = LocalMenuState.current
     val scope = rememberCoroutineScope()
@@ -823,7 +825,7 @@ fun DesktopLocalPlaylistScreen(
                 key = { _, song -> "desktop_lp_song_${song.map.id}" },
             ) { index, playlistSong ->
                 val songEntity = playlistSong.song
-                val download by downloadUtil.getDownload(songEntity.id).collectAsState(initial = null)
+                val download = downloads[songEntity.id]
                 val isSelected = selection.contains(playlistSong.map.id)
 
                 DesktopTrackRow(
@@ -1264,6 +1266,7 @@ fun DesktopAutoPlaylistScreen(
     val context = LocalContext.current
     val database = LocalDatabase.current
     val downloadUtil = LocalDownloadUtil.current
+    val downloads by downloadUtil.downloads.collectAsState()
     val playerConnection = LocalPlayerConnection.current ?: return
     val menuState = LocalMenuState.current
 
@@ -1462,7 +1465,7 @@ fun DesktopAutoPlaylistScreen(
                 items = filteredSongs,
                 key = { _, song -> "desktop_auto_song_${song.id}" },
             ) { index, song ->
-                val download by downloadUtil.getDownload(song.id).collectAsState(initial = null)
+                val download = downloads[song.id]
                 DesktopTrackRow(
                     index = index,
                     title = song.song.title,
@@ -1538,6 +1541,7 @@ fun DesktopCachePlaylistScreen(
     val context = LocalContext.current
     val database = LocalDatabase.current
     val downloadUtil = LocalDownloadUtil.current
+    val downloads by downloadUtil.downloads.collectAsState()
     val playerConnection = LocalPlayerConnection.current ?: return
     val menuState = LocalMenuState.current
 
@@ -1687,7 +1691,7 @@ fun DesktopCachePlaylistScreen(
                 items = filteredSongs,
                 key = { _, song -> "desktop_cache_song_${song.id}" },
             ) { index, song ->
-                val download by downloadUtil.getDownload(song.id).collectAsState(initial = null)
+                val download = downloads[song.id]
                 DesktopTrackRow(
                     index = index,
                     title = song.song.title,
@@ -1766,6 +1770,7 @@ fun DesktopTopPlaylistScreen(
     val context = LocalContext.current
     val database = LocalDatabase.current
     val downloadUtil = LocalDownloadUtil.current
+    val downloads by downloadUtil.downloads.collectAsState()
     val playerConnection = LocalPlayerConnection.current ?: return
     val menuState = LocalMenuState.current
 
@@ -1937,7 +1942,7 @@ fun DesktopTopPlaylistScreen(
                 items = filteredSongs,
                 key = { _, song -> "desktop_top_song_${song.id}" },
             ) { index, song ->
-                val download by downloadUtil.getDownload(song.id).collectAsState(initial = null)
+                val download = downloads[song.id]
                 DesktopTrackRow(
                     index = index,
                     title = song.song.title,

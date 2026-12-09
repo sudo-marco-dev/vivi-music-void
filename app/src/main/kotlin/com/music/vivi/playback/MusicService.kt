@@ -184,6 +184,7 @@ import com.music.vivi.extensions.collect
 import com.music.vivi.extensions.collectLatest
 import com.music.vivi.extensions.currentMetadata
 import com.music.vivi.extensions.findNextMediaItemById
+import com.music.vivi.extensions.getQueueWindows
 import com.music.vivi.extensions.mediaItems
 import com.music.vivi.extensions.metadata
 import com.music.vivi.extensions.setOffloadEnabled
@@ -260,7 +261,8 @@ private const val INSTANT_SILENCE_SKIP_SETTLE_MS = 350L
 class MusicService :
     MediaLibraryService(),
     Player.Listener,
-    PlaybackStatsListener.Callback {
+    PlaybackStatsListener.Callback,
+    com.music.vivi.connect.ViviConnectServiceHost {
     @Inject
     lateinit var database: MusicDatabase
 
@@ -284,6 +286,9 @@ class MusicService :
 
     @Inject
     lateinit var listenTogetherManager: com.music.vivi.listentogether.ListenTogetherManager
+
+    @Inject
+    lateinit var viviConnectManager: com.music.vivi.connect.ViviConnectManager
 
     private lateinit var audioManager: AudioManager
     private var audioFocusRequest: AudioFocusRequest? = null
@@ -701,6 +706,9 @@ class MusicService :
         ipVersion = dataStore.get(IpVersionKey).toEnum(IpVersion.AUTO)
         playerVolume = MutableStateFlow(dataStore.get(PlayerVolumeKey, 1f).coerceIn(0f, 1f))
 
+        com.music.vivi.playback.queues.SmartAutoQueue.attachHost(this, database)
+        viviConnectManager.attachServiceHost(this)
+
         // Initialize Google Cast
         initializeCast()
 
@@ -863,6 +871,7 @@ class MusicService :
             if (muted) 0f else volume
         }.collectLatest(scope) {
             player.volume = it
+            viviConnectManager.broadcastHostState()
         }
 
         playerVolume.debounce(1000).collect(scope) { volume ->
@@ -1769,9 +1778,18 @@ class MusicService :
             val initialStatusResult =
                 withContext(Dispatchers.IO) {
                     runCatching {
-                        queue.getInitialStatus()
+                        val rawStatus = queue.getInitialStatus()
                             .filterExplicit(dataStore.get(HideExplicitKey, false))
                             .filterVideoSongs(dataStore.get(HideVideoSongsKey, false))
+                        val pureItems = filterMediaItemsPure(rawStatus.items)
+                        if (pureItems.isNotEmpty()) {
+                            rawStatus.copy(
+                                items = pureItems,
+                                mediaItemIndex = rawStatus.mediaItemIndex.coerceIn(0, pureItems.lastIndex),
+                            )
+                        } else {
+                            rawStatus
+                        }
                     }
                 }
             if (!isActive || currentQueue != queue) return@launch
@@ -1798,7 +1816,6 @@ class MusicService :
             if (queue.radioChips != null) {
                 radioChipsJob = scope.launch {
                     queue.radioChips!!.collect {
-                        timber.log.Timber.tag("Chippy").e("MusicService collected chips from Queue! Size: ${it.size}")
                         radioChips.value = it
                     }
                 }
@@ -1810,16 +1827,8 @@ class MusicService :
             // (the preload path already started its fade above). Guarding here
             // prevents a second crossfade attempt once the full queue resolves.
             if (canAttemptQueueCrossfade && queue.preloadItem == null) {
-                Timber.tag(TAG).d(
-                    "playQueue: attempting queue crossfade (items=%d targetIndex=%d)",
-                    initialStatus.items.size,
-                    initialStatus.mediaItemIndex,
-                )
                 if (startQueueCrossfade(initialStatus, persistShuffleAcrossQueues)) {
-                    Timber.tag(TAG).d("playQueue: queue crossfade started successfully")
                     return@launch
-                } else {
-                    Timber.tag(TAG).d("playQueue: startQueueCrossfade returned false, falling back to instant replace")
                 }
             }
 
@@ -1863,6 +1872,15 @@ class MusicService :
                 val shufflePlaylistFirst = dataStore.get(ShufflePlaylistFirstKey, false)
                 applyShuffleOrder(player.currentMediaItemIndex, player.mediaItemCount, shufflePlaylistFirst)
             }
+            viviConnectManager.broadcastHostState()
+        }
+    }
+
+    private suspend fun filterMediaItemsPure(items: List<MediaItem>): List<MediaItem> {
+        val config = com.music.vivi.utils.PureMusicFilter.getConfig(this)
+        return items.filter { mediaItem ->
+            val meta = mediaItem.metadata ?: return@filter true
+            com.music.vivi.utils.PureMusicFilter.isMediaMetadataAllowed(meta, config)
         }
     }
 
@@ -1879,19 +1897,22 @@ class MusicService :
         val currentMediaId = currentMediaMetadata.id
 
         playQueueJob = scope.launch(SilentHandler) {
-            // Use simple videoId to let YouTube personalize recommendations
             val radioQueue = YouTubeQueue(
                 endpoint = WatchEndpoint(
                     videoId = currentMediaId,
                     playlistId = "RDAMVM$currentMediaId"
-                )
+                ),
+                preloadItem = currentMediaMetadata,
+                isSmartRadio = true,
             )
 
             try {
                 val initialStatus = withContext(Dispatchers.IO) {
-                    radioQueue.getInitialStatus()
+                    val raw = radioQueue.getInitialStatus()
                         .filterExplicit(dataStore.get(HideExplicitKey, false))
                         .filterVideoSongs(dataStore.get(HideVideoSongsKey, false))
+                    val pureItems = filterMediaItemsPure(raw.items)
+                    raw.copy(items = pureItems.ifEmpty { raw.items })
                 }
 
                 if (initialStatus.title != null) {
@@ -1924,12 +1945,14 @@ class MusicService :
                         val shufflePlaylistFirst = dataStore.get(ShufflePlaylistFirstKey, false)
                         applyShuffleOrder(player.currentMediaItemIndex, player.mediaItemCount, shufflePlaylistFirst)
                     }
+                    viviConnectManager.broadcastHostState()
                 }
 
                 currentQueue = radioQueue
             } catch (e: Exception) {
                 // Fallback: try with related endpoint
                 try {
+                    val config = com.music.vivi.utils.PureMusicFilter.getConfig(this@MusicService)
                     val nextResult = withContext(Dispatchers.IO) {
                         YouTube.next(WatchEndpoint(videoId = currentMediaId)).getOrNull()
                     }
@@ -1938,11 +1961,10 @@ class MusicService :
                             YouTube.related(relatedEndpoint).getOrNull()
                         }
                         relatedPage?.songs?.let { songs ->
-                            val radioItems = songs
-                                .filter { it.id != currentMediaId }
-                                .map { it.toMediaItem() }
-                                .filterExplicit(dataStore.get(HideExplicitKey, false))
-                                .filterVideoSongs(dataStore.get(HideVideoSongsKey, false))
+                            val radioItems = com.music.vivi.utils.PureMusicFilter.filterSongItems(
+                                songs.filter { it.id != currentMediaId },
+                                config,
+                            ).map { it.toMediaItem() }
 
                             if (radioItems.isNotEmpty()) {
                                 val itemCount = player.mediaItemCount
@@ -1954,6 +1976,7 @@ class MusicService :
                                     val shufflePlaylistFirst = dataStore.get(ShufflePlaylistFirstKey, false)
                                     applyShuffleOrder(player.currentMediaItemIndex, player.mediaItemCount, shufflePlaylistFirst)
                                 }
+                                viviConnectManager.broadcastHostState()
                             }
                         }
                     }
@@ -1983,9 +2006,11 @@ class MusicService :
 
             try {
                 val initialStatus = withContext(Dispatchers.IO) {
-                    radioQueue.getInitialStatus()
+                    val raw = radioQueue.getInitialStatus()
                         .filterExplicit(dataStore.get(HideExplicitKey, false))
                         .filterVideoSongs(dataStore.get(HideVideoSongsKey, false))
+                    val pureItems = filterMediaItemsPure(raw.items)
+                    raw.copy(items = pureItems.ifEmpty { raw.items })
                 }
 
                 if (initialStatus.title != null) {
@@ -2020,6 +2045,7 @@ class MusicService :
                         val shufflePlaylistFirst = dataStore.get(ShufflePlaylistFirstKey, false)
                         applyShuffleOrder(player.currentMediaItemIndex, player.mediaItemCount, shufflePlaylistFirst)
                     }
+                    viviConnectManager.broadcastHostState()
                 }
 
                 this@MusicService.currentQueue = radioQueue
@@ -2097,19 +2123,24 @@ class MusicService :
             !(dataStore.get(DisableLoadMoreWhenRepeatAllKey, false) && player.repeatMode == REPEAT_MODE_ALL)) {
             scope.launch(SilentHandler) {
                 try {
+                    val config = com.music.vivi.utils.PureMusicFilter.getConfig(this@MusicService)
                     // Try primary method
                     YouTube.next(WatchEndpoint(playlistId = playlistId))
                         .onSuccess { firstResult ->
                             YouTube.next(WatchEndpoint(playlistId = firstResult.endpoint.playlistId))
                                 .onSuccess { secondResult ->
-                                    automixItems.value = secondResult.items.map { song ->
+                                    val filtered = com.music.vivi.utils.PureMusicFilter.filterSongItems(secondResult.items, config)
+                                        .ifEmpty { secondResult.items }
+                                    automixItems.value = filtered.map { song ->
                                         song.toMediaItem()
                                     }
                                 }
                                 .onFailure {
                                     // Fallback: use first result items
                                     if (firstResult.items.isNotEmpty()) {
-                                        automixItems.value = firstResult.items.map { song ->
+                                        val filtered = com.music.vivi.utils.PureMusicFilter.filterSongItems(firstResult.items, config)
+                                            .ifEmpty { firstResult.items }
+                                        automixItems.value = filtered.map { song ->
                                             song.toMediaItem()
                                         }
                                     }
@@ -2123,8 +2154,9 @@ class MusicService :
                                 YouTube.next(WatchEndpoint(
                                     videoId = currentSong.id
                                 )).onSuccess { radioResult ->
-                                    val filteredItems = radioResult.items
-                                        .filter { it.id != currentSong.id }
+                                    val filteredItems = com.music.vivi.utils.PureMusicFilter
+                                        .filterSongItems(radioResult.items.filter { it.id != currentSong.id }, config)
+                                        .ifEmpty { radioResult.items.filter { it.id != currentSong.id } }
                                         .map { it.toMediaItem() }
                                     if (filteredItems.isNotEmpty()) {
                                         automixItems.value = filteredItems
@@ -2133,12 +2165,12 @@ class MusicService :
                                     // Final fallback: try related endpoint
                                     YouTube.next(WatchEndpoint(videoId = currentSong.id)).getOrNull()?.relatedEndpoint?.let { relatedEndpoint ->
                                         YouTube.related(relatedEndpoint).onSuccess { relatedPage ->
-                                            val relatedItems = relatedPage.songs
-                                                .filter { it.id != currentSong.id }
+                                            val relatedItems = com.music.vivi.utils.PureMusicFilter
+                                                .filterSongItems(relatedPage.songs.filter { it.id != currentSong.id }, config)
+                                                .ifEmpty { relatedPage.songs.filter { it.id != currentSong.id } }
                                                 .map { it.toMediaItem() }
                                             if (relatedItems.isNotEmpty()) {
                                                 automixItems.value = relatedItems
-
                                             }
                                         }
                                     }
@@ -2718,9 +2750,10 @@ class MusicService :
         ) {
             scope.launch(SilentHandler) {
                 val mediaItems = withContext(Dispatchers.IO) {
-                    queueAtScheduleTime.nextPage()
+                    val rawItems = queueAtScheduleTime.nextPage()
                         .filterExplicit(dataStore.get(HideExplicitKey, false))
                         .filterVideoSongs(dataStore.get(HideVideoSongsKey, false))
+                    filterMediaItemsPure(rawItems).ifEmpty { rawItems }
                 }
                 // The user may have started a different queue while this page was in flight;
                 // appending the old queue's songs onto the new one would mix both.
@@ -2731,6 +2764,7 @@ class MusicService :
                         val shufflePlaylistFirst = dataStore.get(ShufflePlaylistFirstKey, false)
                         applyShuffleOrder(player.currentMediaItemIndex, player.mediaItemCount, shufflePlaylistFirst)
                     }
+                    viviConnectManager.broadcastHostState()
                 }
             }
         }
@@ -2942,6 +2976,16 @@ class MusicService :
             scrobbleManager?.onPlayerStateChanged(player.isPlaying, player.currentMetadata, duration = player.duration)
         }
 
+        if (events.containsAny(
+                Player.EVENT_IS_PLAYING_CHANGED,
+                Player.EVENT_MEDIA_ITEM_TRANSITION,
+                Player.EVENT_TIMELINE_CHANGED,
+                Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED,
+                Player.EVENT_REPEAT_MODE_CHANGED,
+            )
+        ) {
+            viviConnectManager.broadcastHostState()
+        }
     }
 
     override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
@@ -2956,6 +3000,7 @@ class MusicService :
 
             applyShuffleOrder(currentIndex, totalCount, shufflePlaylistFirst)
         }
+        viviConnectManager.broadcastHostState()
 
         // Save shuffle mode to preferences
         if (dataStore.get(RememberShuffleAndRepeatKey, true)) {
@@ -4057,6 +4102,7 @@ class MusicService :
 
     override fun onDestroy() {
         isRunning = false
+        viviConnectManager.detachServiceHost()
 
         try {
             unregisterReceiver(screenStateReceiver)
@@ -4847,6 +4893,197 @@ class MusicService :
         }
         secondaryPlayer = null
         try { player.volume = if (isMuted.value) 0f else playerVolume.value } catch (_: Exception) {}
+    }
+
+    override fun buildSnapshot(
+        deviceId: String,
+        deviceName: String,
+        deviceType: String,
+    ): com.music.vivi.connect.ConnectStateSnapshot {
+        if (!playerInitialized.value) {
+            return com.music.vivi.connect.ConnectStateSnapshot(
+                deviceId = deviceId,
+                deviceName = deviceName,
+                deviceType = deviceType,
+                timestampEpochMs = System.currentTimeMillis(),
+            )
+        }
+        return runBlocking(Dispatchers.Main.immediate) {
+            val meta = player.currentMetadata
+            val windows = with(player.getQueueWindows()) { this }
+            val queueItems = windows.mapNotNull { window ->
+                window.mediaItem.metadata?.let {
+                    com.music.vivi.connect.ConnectQueueItem.fromMediaMetadata(it)
+                }
+            }
+            val currentWindowIdx = windows.indexOfFirst { it.firstPeriodIndex == player.currentMediaItemIndex }
+                .takeIf { it >= 0 } ?: player.currentMediaItemIndex
+            val rawDur = player.duration
+            val durMs = if (rawDur == C.TIME_UNSET || rawDur < 0L) {
+                (meta?.duration ?: 0) * 1000L
+            } else {
+                rawDur
+            }
+            val posMs = player.currentPosition.coerceAtLeast(0L)
+            val vol = if (::playerVolume.isInitialized) playerVolume.value else 1f
+            com.music.vivi.connect.ConnectStateSnapshot(
+                deviceId = deviceId,
+                deviceName = deviceName,
+                deviceType = deviceType,
+                trackId = meta?.id,
+                title = meta?.title.orEmpty(),
+                artists = meta?.artists?.joinToString(", ") { it.name }.orEmpty(),
+                album = meta?.album?.title,
+                thumbnailUrl = meta?.thumbnailUrl,
+                isPlaying = player.isPlaying,
+                positionMs = posMs,
+                durationMs = durMs,
+                timestampEpochMs = System.currentTimeMillis(),
+                shuffleEnabled = player.shuffleModeEnabled,
+                repeatMode = player.repeatMode,
+                isLiked = currentSong.value?.song?.liked == true,
+                volume = vol.coerceIn(0f, 1f),
+                isMuted = isMuted.value,
+                isVolumeFixedOutput = audioManager.isVolumeFixed,
+                queueTitle = queueTitle,
+                currentIndex = currentWindowIdx,
+                queue = queueItems,
+            )
+        }
+    }
+
+    override fun executeRemoteHostCommand(cmd: com.music.vivi.connect.ConnectCommand) {
+        if (!playerInitialized.value) return
+        scope.launch(Dispatchers.Main) {
+            when (cmd.type) {
+                "TOGGLE_PLAY_PAUSE" -> {
+                    if (player.isPlaying) {
+                        player.pause()
+                    } else {
+                        if (player.playbackState == STATE_IDLE) player.prepare()
+                        player.play()
+                    }
+                }
+                "PLAY" -> {
+                    if (player.playbackState == STATE_IDLE) player.prepare()
+                    player.play()
+                }
+                "PAUSE" -> player.pause()
+                "SEEK_TO" -> player.seekTo(cmd.positionMs.coerceAtLeast(0L))
+                "SKIP_NEXT" -> {
+                    cancelCrossfadeIfActive()
+                    player.seekToNext()
+                }
+                "SKIP_PREV" -> {
+                    cancelCrossfadeIfActive()
+                    player.seekToPrevious()
+                }
+                "SET_SHUFFLE" -> player.shuffleModeEnabled = cmd.enabled
+                "CYCLE_REPEAT" -> {
+                    player.repeatMode = when (player.repeatMode) {
+                        REPEAT_MODE_OFF -> REPEAT_MODE_ALL
+                        REPEAT_MODE_ALL -> REPEAT_MODE_ONE
+                        else -> REPEAT_MODE_OFF
+                    }
+                }
+                "TOGGLE_LIKE" -> toggleLike()
+                "SET_VOLUME" -> {
+                    val target = cmd.volume.coerceIn(0f, 1f)
+                    if (::playerVolume.isInitialized) {
+                        playerVolume.value = target
+                    }
+                    if (target > 0f && isMuted.value) {
+                        setMuted(false)
+                    } else if (target == 0f) {
+                        setMuted(true)
+                    }
+                }
+                "TOGGLE_MUTE" -> toggleMute()
+                "PLAY_SONG" -> {
+                    val songMeta = cmd.song?.toMediaMetadata() ?: return@launch
+                    playQueue(
+                        YouTubeQueue(
+                            endpoint = WatchEndpoint(videoId = songMeta.id),
+                            preloadItem = songMeta,
+                            isSmartRadio = true,
+                        ),
+                    )
+                }
+                "PLAY_QUEUE_LIST" -> {
+                    val metas = cmd.songs.map { it.toMediaMetadata() }
+                    if (metas.isNotEmpty()) {
+                        playQueue(
+                            ListQueue(
+                                title = cmd.queueTitle,
+                                items = metas.map { it.toMediaItem() },
+                                startIndex = cmd.index.coerceIn(0, metas.lastIndex),
+                            ),
+                        )
+                    }
+                }
+                "PLAY_NEXT" -> {
+                    val items = cmd.songs.ifEmpty { listOfNotNull(cmd.song) }
+                        .map { it.toMediaMetadata().toMediaItem() }
+                    if (items.isNotEmpty()) playNext(items)
+                }
+                "ADD_TO_QUEUE" -> {
+                    val items = cmd.songs.ifEmpty { listOfNotNull(cmd.song) }
+                        .map { it.toMediaMetadata().toMediaItem() }
+                    if (items.isNotEmpty()) addToQueue(items)
+                }
+                "JUMP_TO_QUEUE_INDEX" -> {
+                    val windows = player.getQueueWindows()
+                    val target = windows.getOrNull(cmd.index)
+                    if (target != null) {
+                        cancelCrossfadeIfActive()
+                        player.seekTo(target.firstPeriodIndex, 0L)
+                        player.prepare()
+                        player.playWhenReady = true
+                    }
+                }
+                "MOVE_QUEUE_ITEM" -> {
+                    val count = player.mediaItemCount
+                    if (cmd.fromIndex in 0 until count && cmd.toIndex in 0 until count) {
+                        player.moveMediaItem(cmd.fromIndex, cmd.toIndex)
+                        viviConnectManager.broadcastHostState()
+                    }
+                }
+                "REMOVE_QUEUE_ITEM" -> {
+                    if (cmd.index in 0 until player.mediaItemCount) {
+                        player.removeMediaItem(cmd.index)
+                        viviConnectManager.broadcastHostState()
+                    }
+                }
+            }
+            viviConnectManager.broadcastHostState()
+        }
+    }
+
+    override fun pauseForRemoteControl() {
+        scope.launch(Dispatchers.Main) {
+            if (playerInitialized.value && player.isPlaying) {
+                player.pause()
+            }
+        }
+    }
+
+    override fun playTransferredQueue(
+        items: List<MediaMetadata>,
+        startIndex: Int,
+        positionMs: Long,
+        title: String?,
+    ) {
+        if (items.isEmpty()) return
+        scope.launch(Dispatchers.Main) {
+            playQueue(
+                ListQueue(
+                    title = title,
+                    items = items.map { it.toMediaItem() },
+                    startIndex = startIndex.coerceIn(0, items.lastIndex),
+                    position = positionMs.coerceAtLeast(0L),
+                ),
+            )
+        }
     }
 
     companion object {

@@ -93,11 +93,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -111,12 +114,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -125,8 +130,13 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ToggleButtonDefaults
+import android.widget.Toast
 import com.music.vivi.R
 import com.music.vivi.LocalPlayerConnection
+import com.music.vivi.connect.ConnectCommand
+import com.music.vivi.connect.LocalViviConnectManager
+import com.music.vivi.connect.QrCodeCanvas
+import com.music.vivi.connect.ViviConnectDefaults
 import com.music.vivi.constants.AudioQuality
 import com.music.vivi.constants.AudioQualityKey
 import com.music.vivi.utils.rememberEnumPreference
@@ -171,7 +181,16 @@ fun AudioDeviceBottomSheet(onDismiss: () -> Unit, modifier: Modifier = Modifier)
 
     val playerConnection = LocalPlayerConnection.current
     val service = playerConnection?.service
+    val connectManager = LocalViviConnectManager.current ?: service?.viviConnectManager
     var showDevicePopup by remember { mutableStateOf(false) }
+
+    DisposableEffect(connectManager) {
+        connectManager?.startDiscoverySession()
+        connectManager?.refreshWebRemoteUrl()
+        onDispose {
+            connectManager?.stopDiscoverySession()
+        }
+    }
 
     val bluetoothLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -705,6 +724,11 @@ fun AudioDeviceBottomSheet(onDismiss: () -> Unit, modifier: Modifier = Modifier)
                         }
                     }
 
+                    // Vivi Connect (Local Wi-Fi) Section
+                    if (connectManager != null) {
+                        ViviConnectSection(connectManager = connectManager)
+                    }
+
                     // Audio Quality Selector
                     val (audioQuality, onAudioQualityChange) = rememberEnumPreference(key = AudioQualityKey, defaultValue = AudioQuality.AUTO)
                     Surface(
@@ -741,6 +765,425 @@ fun AudioDeviceBottomSheet(onDismiss: () -> Unit, modifier: Modifier = Modifier)
                     }
 
 
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ViviConnectSection(
+    connectManager: com.music.vivi.connect.ViviConnectManager,
+) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val isHostEnabled by connectManager.isHostEnabled.collectAsState()
+    val isHostRunning by connectManager.isHostRunning.collectAsState()
+    val pairingPin by connectManager.pairingPin.collectAsState()
+    val webRemoteUrl by connectManager.webRemoteUrl.collectAsState()
+    val discoveredDevices by connectManager.discoveredDevices.collectAsState()
+    val isControllingRemote by connectManager.isControllingRemote.collectAsState()
+    val connectedRemoteDevice by connectManager.connectedRemoteDevice.collectAsState()
+    val remoteSnapshot by connectManager.remoteSnapshot.collectAsState()
+    val isConnecting by connectManager.isConnecting.collectAsState()
+    val pinPromptDevice by connectManager.pinPromptDevice.collectAsState()
+    val connectionError by connectManager.connectionError.collectAsState()
+
+    var showQrModal by remember { mutableStateOf(false) }
+    var showManualRow by remember { mutableStateOf(false) }
+    var manualHostText by remember { mutableStateOf("") }
+    var manualPinText by remember { mutableStateOf("") }
+    var pinDialogInput by remember { mutableStateOf("") }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(
+                    painter = painterResource(
+                        if (isControllingRemote || isHostRunning) R.drawable.cast_connected else R.drawable.home_speaker_devices
+                    ),
+                    contentDescription = null,
+                    tint = if (isControllingRemote) Color(0xFF1ED760) else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = stringResource(R.string.vivi_connect_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                if (webRemoteUrl != null && isHostRunning) {
+                    TextButton(onClick = {
+                        connectManager.refreshWebRemoteUrl()
+                        showQrModal = true
+                    }) {
+                        Text(stringResource(R.string.vivi_connect_web_remote))
+                    }
+                }
+            }
+
+            // Host toggle
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = stringResource(R.string.vivi_connect_allow_control),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = if (isHostRunning) {
+                            stringResource(R.string.vivi_connect_pairing_pin, pairingPin)
+                        } else {
+                            stringResource(R.string.vivi_connect_allow_control_desc)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = isHostEnabled,
+                    onCheckedChange = { connectManager.setHostEnabled(it) },
+                )
+            }
+
+            // Active remote session controls + Remote Master Volume slider
+            if (isControllingRemote && connectedRemoteDevice != null) {
+                val activeDevice = connectedRemoteDevice!!
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFF1DB954).copy(alpha = 0.14f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(12.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.vivi_connect_playing_on, activeDevice.deviceName),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF1ED760),
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = { connectManager.transferPlaybackHere() }) {
+                                Text(stringResource(R.string.vivi_connect_transfer_here), color = Color(0xFF1ED760))
+                            }
+                            TextButton(onClick = { connectManager.disconnectRemote() }) {
+                                Text(stringResource(R.string.vivi_connect_disconnect))
+                            }
+                        }
+                        val remoteVol = remoteSnapshot?.volume ?: 1f
+                        var sliderVol by remember(remoteVol) { mutableFloatStateOf(remoteVol) }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(
+                                painter = painterResource(
+                                    if (remoteSnapshot?.isMuted == true || sliderVol <= 0.01f) {
+                                        R.drawable.volume_off
+                                    } else {
+                                        R.drawable.volume_up
+                                    }
+                                ),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.vivi_connect_remote_volume),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Slider(
+                                value = sliderVol,
+                                onValueChange = { v ->
+                                    sliderVol = v
+                                    connectManager.sendCommand(ConnectCommand(type = "SET_VOLUME", volume = v.coerceIn(0f, 1f)))
+                                },
+                                valueRange = 0f..1f,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (connectionError != null) {
+                Text(
+                    text = connectionError!!,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+
+            // Discovered LAN devices
+            if (discoveredDevices.isEmpty()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp,
+                    )
+                    Text(
+                        text = stringResource(R.string.vivi_connect_none_found),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                discoveredDevices.forEach { device ->
+                    val isSelected = connectedRemoteDevice?.deviceId == device.deviceId && isControllingRemote
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHighest
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(enabled = !isConnecting) {
+                                if (!isSelected) connectManager.connectToDevice(device)
+                            },
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(
+                                    if (device.deviceType == "DESKTOP") R.drawable.tv else R.drawable.phone_android
+                                ),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = device.deviceName,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = if (device.isSameAccount) {
+                                        stringResource(R.string.vivi_connect_same_account)
+                                    } else {
+                                        stringResource(R.string.vivi_connect_pin_required)
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (isSelected) {
+                                Icon(
+                                    painter = painterResource(R.drawable.check),
+                                    contentDescription = null,
+                                    tint = Color(0xFF1ED760),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            } else {
+                                TextButton(
+                                    enabled = !isConnecting,
+                                    onClick = { connectManager.connectToDevice(device) },
+                                ) {
+                                    Text(stringResource(R.string.vivi_connect_connect))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Manual IP:Port toggle & entry
+            TextButton(onClick = { showManualRow = !showManualRow }) {
+                Text(stringResource(R.string.vivi_connect_manual_connect))
+            }
+            if (showManualRow) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    OutlinedTextField(
+                        value = manualHostText,
+                        onValueChange = { manualHostText = it },
+                        label = { Text("192.168.x.x:${ViviConnectDefaults.DEFAULT_HTTP_PORT}") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = manualPinText,
+                        onValueChange = { manualPinText = it.take(6) },
+                        label = { Text("PIN") },
+                        singleLine = true,
+                        modifier = Modifier.width(88.dp),
+                    )
+                    Button(
+                        enabled = manualHostText.isNotBlank() && !isConnecting,
+                        onClick = {
+                            val parts = manualHostText.trim().split(":")
+                            val host = parts[0]
+                            val port = parts.getOrNull(1)?.toIntOrNull() ?: ViviConnectDefaults.DEFAULT_HTTP_PORT
+                            connectManager.connectManual(
+                                hostIp = host,
+                                port = port,
+                                pin = manualPinText.trim().takeIf { it.isNotBlank() },
+                            )
+                        },
+                    ) {
+                        Text(stringResource(R.string.vivi_connect_connect))
+                    }
+                }
+            }
+        }
+    }
+
+    // 4-digit PIN prompt dialog
+    pinPromptDevice?.let { device ->
+        BasicAlertDialog(onDismissRequest = { connectManager.dismissPinPrompt() }) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                tonalElevation = AlertDialogDefaults.TonalElevation,
+                color = AlertDialogDefaults.containerColor,
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(24.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.vivi_connect_pin_title, device.deviceName),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = stringResource(R.string.vivi_connect_pin_prompt),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = pinDialogInput,
+                        onValueChange = { pinDialogInput = it.filter { ch -> ch.isDigit() }.take(6) },
+                        label = { Text(stringResource(R.string.vivi_connect_pin_label)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.End,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        TextButton(onClick = {
+                            pinDialogInput = ""
+                            connectManager.dismissPinPrompt()
+                        }) {
+                            Text(stringResource(android.R.string.cancel))
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            enabled = pinDialogInput.length >= 4,
+                            onClick = {
+                                val entered = pinDialogInput
+                                pinDialogInput = ""
+                                connectManager.connectToDevice(device, pin = entered)
+                            },
+                        ) {
+                            Text(stringResource(R.string.vivi_connect_connect))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // QR Web Remote modal
+    if (showQrModal && webRemoteUrl != null) {
+        val url = webRemoteUrl!!
+        BasicAlertDialog(onDismissRequest = { showQrModal = false }) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                tonalElevation = AlertDialogDefaults.TonalElevation,
+                color = AlertDialogDefaults.containerColor,
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(24.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.vivi_connect_web_remote),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = stringResource(R.string.vivi_connect_web_remote_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                    QrCodeCanvas(
+                        content = url,
+                        size = 200.dp,
+                    )
+                    Text(
+                        text = stringResource(R.string.vivi_connect_pairing_pin, pairingPin),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        text = url,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.End,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        TextButton(onClick = {
+                            clipboard.setText(AnnotatedString(url))
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.vivi_connect_url_copied),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }) {
+                            Text(stringResource(R.string.vivi_connect_copy_url))
+                        }
+                        TextButton(onClick = { showQrModal = false }) {
+                            Text(stringResource(android.R.string.ok))
+                        }
+                    }
                 }
             }
         }

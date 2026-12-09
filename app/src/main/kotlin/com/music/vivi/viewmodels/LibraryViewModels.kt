@@ -77,23 +77,23 @@ constructor(
 ) : ViewModel() {
     val allSongs =
         context.dataStore.data
-            .map {
+            .map { prefs ->
                 Triple(
                     Triple(
-                        it[SongFilterKey].toEnum(SongFilter.LIKED),
-                        it[SongSortTypeKey].toEnum(SongSortType.CREATE_DATE),
-                        (it[SongSortDescendingKey] ?: true),
+                        prefs[SongFilterKey].toEnum(SongFilter.LIKED),
+                        prefs[SongSortTypeKey].toEnum(SongSortType.CREATE_DATE),
+                        (prefs[SongSortDescendingKey] ?: true),
                     ),
-                    it[HideExplicitKey] ?: false,
-                    it[HideVideoSongsKey] ?: false
+                    com.music.vivi.utils.PureMusicConfig.fromPreferences(prefs),
+                    Unit,
                 )
             }.distinctUntilChanged()
-            .flatMapLatest { (filterSort, hideExplicit, hideVideoSongs) ->
+            .flatMapLatest { (filterSort, config, _) ->
                 val (filter, sortType, descending) = filterSort
                 when (filter) {
-                    SongFilter.LIBRARY -> database.songs(sortType, descending).map { it.filterExplicit(hideExplicit).filterVideoSongs(hideVideoSongs) }
-                    SongFilter.LIKED -> database.likedSongs(sortType, descending).map { it.filterExplicit(hideExplicit).filterVideoSongs(hideVideoSongs) }
-                    SongFilter.DOWNLOADED -> database.downloadedSongs(sortType, descending).map { it.filterExplicit(hideExplicit).filterVideoSongs(hideVideoSongs) }
+                    SongFilter.LIBRARY -> database.songs(sortType, descending).map { com.music.vivi.utils.PureMusicFilter.filterLocalSongs(it, config) }
+                    SongFilter.LIKED -> database.likedSongs(sortType, descending).map { com.music.vivi.utils.PureMusicFilter.filterLocalSongs(it, config) }
+                    SongFilter.DOWNLOADED -> database.downloadedSongs(sortType, descending).map { com.music.vivi.utils.PureMusicFilter.filterLocalSongs(it, config) }
                 }
             }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
@@ -120,23 +120,33 @@ constructor(
         val filter: ArtistFilter,
         val sortType: ArtistSortType,
         val descending: Boolean,
-        val sourceFilter: ArtistSourceFilter
+        val sourceFilter: ArtistSourceFilter,
+        val config: com.music.vivi.utils.PureMusicConfig,
     )
 
     val allArtists =
         context.dataStore.data
-            .map {
+            .map { prefs ->
                 ArtistState(
-                    it[ArtistFilterKey].toEnum(ArtistFilter.LIKED),
-                    it[ArtistSortTypeKey].toEnum(ArtistSortType.CREATE_DATE),
-                    it[ArtistSortDescendingKey] ?: true,
-                    it[ArtistSourceFilterKey].toEnum(ArtistSourceFilter.ALL)
+                    prefs[ArtistFilterKey].toEnum(ArtistFilter.LIKED),
+                    prefs[ArtistSortTypeKey].toEnum(ArtistSortType.CREATE_DATE),
+                    prefs[ArtistSortDescendingKey] ?: true,
+                    prefs[ArtistSourceFilterKey].toEnum(ArtistSourceFilter.ALL),
+                    com.music.vivi.utils.PureMusicConfig.fromPreferences(prefs),
                 )
             }.distinctUntilChanged()
             .flatMapLatest { state ->
                 when (state.filter) {
                     ArtistFilter.LIKED -> database.artistsBookmarked(state.sortType, state.descending, state.sourceFilter)
                     ArtistFilter.LIBRARY -> database.artists(state.sortType, state.descending, state.sourceFilter)
+                }.map { list ->
+                    list.filterNot { artist ->
+                        com.music.vivi.utils.PureMusicFilter.isArtistBlocked(
+                            listOf(artist.id, artist.artist.channelId),
+                            listOf(artist.artist.name),
+                            state.config,
+                        )
+                    }
                 }
             }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
@@ -157,22 +167,30 @@ constructor(
 ) : ViewModel() {
     val allAlbums =
         context.dataStore.data
-            .map {
+            .map { prefs ->
                 Pair(
                     Triple(
-                        it[AlbumFilterKey].toEnum(AlbumFilter.ALL),
-                        it[AlbumSortTypeKey].toEnum(AlbumSortType.CREATE_DATE),
-                        it[AlbumSortDescendingKey] ?: true,
+                        prefs[AlbumFilterKey].toEnum(AlbumFilter.ALL),
+                        prefs[AlbumSortTypeKey].toEnum(AlbumSortType.CREATE_DATE),
+                        prefs[AlbumSortDescendingKey] ?: true,
                     ),
-                    it[HideExplicitKey] ?: false
+                    com.music.vivi.utils.PureMusicConfig.fromPreferences(prefs),
                 )
             }.distinctUntilChanged()
-            .flatMapLatest { (filterSort, hideExplicit) ->
+            .flatMapLatest { (filterSort, config) ->
                 val (filter, sortType, descending) = filterSort
                 when (filter) {
-                    AlbumFilter.LIKED -> database.albumsLiked(sortType, descending).map { it.filterExplicitAlbums(hideExplicit) }
-                    AlbumFilter.LIBRARY -> database.albums(sortType, descending).map { it.filterExplicitAlbums(hideExplicit) }
-                    AlbumFilter.ALL -> database.albumsAll(sortType, descending).map { it.filterExplicitAlbums(hideExplicit) }
+                    AlbumFilter.LIKED -> database.albumsLiked(sortType, descending)
+                    AlbumFilter.LIBRARY -> database.albums(sortType, descending)
+                    AlbumFilter.ALL -> database.albumsAll(sortType, descending)
+                }.map { albums ->
+                    albums.filterExplicitAlbums(config.hideExplicit).filterNot { album ->
+                        com.music.vivi.utils.PureMusicFilter.isArtistBlocked(
+                            album.artists.map { it.id },
+                            album.artists.map { it.name },
+                            config,
+                        )
+                    }
                 }
             }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
@@ -254,17 +272,17 @@ constructor(
 
     val songs =
         context.dataStore.data
-            .map {
-                Triple(
-                    it[ArtistSongSortTypeKey].toEnum(ArtistSongSortType.CREATE_DATE) to (it[ArtistSongSortDescendingKey]
+            .map { prefs ->
+                Pair(
+                    prefs[ArtistSongSortTypeKey].toEnum(ArtistSongSortType.CREATE_DATE) to (prefs[ArtistSongSortDescendingKey]
                         ?: true),
-                    it[HideExplicitKey] ?: false,
-                    it[HideVideoSongsKey] ?: false
+                    com.music.vivi.utils.PureMusicConfig.fromPreferences(prefs),
                 )
             }.distinctUntilChanged()
-            .flatMapLatest { (sortDesc, hideExplicit, hideVideoSongs) ->
+            .flatMapLatest { (sortDesc, config) ->
                 val (sortType, descending) = sortDesc
-                database.artistSongs(artistId, sortType, descending).map { it.filterExplicit(hideExplicit).filterVideoSongs(hideVideoSongs) }
+                database.artistSongs(artistId, sortType, descending)
+                    .map { com.music.vivi.utils.PureMusicFilter.filterLocalSongs(it, config) }
             }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 }
 

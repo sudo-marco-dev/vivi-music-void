@@ -23,7 +23,10 @@ import com.music.vivi.extensions.getQueueWindows
 import com.music.vivi.extensions.metadata
 import com.music.vivi.extensions.togglePlayPause
 import com.music.vivi.models.MediaMetadata
+import com.music.vivi.connect.ConnectCommand
+import com.music.vivi.connect.ConnectQueueItem
 import com.music.vivi.playback.MusicService.MusicBinder
+import com.music.vivi.playback.queues.ListQueue
 import com.music.vivi.playback.queues.Queue
 import com.music.vivi.playback.queues.YouTubeQueue
 import com.music.innertube.pages.RadioChip
@@ -123,13 +126,23 @@ class PlayerConnection(
         Timber.tag(TAG).d("PlayerConnection state flows initialized successfully")
     }
     
-    // Effective playing state, considers Cast when active
+    val viviConnectManager = service.viviConnectManager
+    val isControllingRemote = viviConnectManager.isControllingRemote
+    val remoteSnapshot = viviConnectManager.remoteSnapshot
+
+    // Effective playing state, considers Vivi Connect remote host and Cast when active
     val isEffectivelyPlaying = combine(
         isPlaying,
         service.castConnectionHandler?.isCasting ?: MutableStateFlow(false),
-        service.castConnectionHandler?.castIsPlaying ?: MutableStateFlow(false)
-    ) { localPlaying, isCasting, castPlaying ->
-        if (isCasting) castPlaying else localPlaying
+        service.castConnectionHandler?.castIsPlaying ?: MutableStateFlow(false),
+        isControllingRemote,
+        remoteSnapshot,
+    ) { localPlaying, isCasting, castPlaying, remoteControlling, snap ->
+        when {
+            remoteControlling && snap != null -> snap.isPlaying
+            isCasting -> castPlaying
+            else -> localPlaying
+        }
     }.stateIn(
         scope,
         SharingStarted.Lazily,
@@ -177,7 +190,13 @@ class PlayerConnection(
     val canSkipNext = MutableStateFlow(true)
 
     val error = MutableStateFlow<PlaybackException?>(null)
-    val isMuted = service.isMuted
+    val isMuted = combine(
+        service.isMuted,
+        isControllingRemote,
+        remoteSnapshot,
+    ) { localMuted, remoteControlling, snap ->
+        if (remoteControlling && snap != null) snap.isMuted else localMuted
+    }.stateIn(scope, SharingStarted.Lazily, service.isMuted.value)
 
     val waitingForNetworkConnection = service.waitingForNetworkConnection
     
@@ -207,7 +226,7 @@ class PlayerConnection(
             // Keep metadata and queue in sync with authoritative service state
             scope.launch {
                 service.currentMediaMetadata.collect { meta ->
-                    if (meta != null && meta.id != mediaMetadata.value?.id) {
+                    if (!isControllingRemote.value && meta != null && meta.id != mediaMetadata.value?.id) {
                         mediaMetadata.value = meta
                         val p = attachedPlayer ?: player
                         currentMediaItemIndex.value = p.currentMediaItemIndex
@@ -216,6 +235,42 @@ class PlayerConnection(
                         nextMediaMetadata.value = getNextMediaMetadata(p)
                         updateCanSkipPreviousAndNext()
                         Timber.tag(TAG).d("currentMediaMetadata sync: updated to ${meta.title} (id=${meta.id})")
+                    }
+                }
+            }
+
+            // Mirror Vivi Connect remote host state when controlling a remote device
+            scope.launch {
+                combine(isControllingRemote, remoteSnapshot) { remoteControlling, snap ->
+                    remoteControlling to snap
+                }.collect { (remoteControlling, snap) ->
+                    if (remoteControlling && snap != null) {
+                        val activeQueueItem = snap.queue.getOrNull(snap.currentIndex)
+                        mediaMetadata.value = snap.trackId?.let { tid ->
+                            activeQueueItem?.toMediaMetadata() ?: MediaMetadata(
+                                id = tid,
+                                title = snap.title,
+                                artists = snap.artists.split(",").mapNotNull { part ->
+                                    val trimmed = part.trim()
+                                    if (trimmed.isBlank()) null else MediaMetadata.Artist(id = null, name = trimmed)
+                                },
+                                duration = (snap.durationMs / 1000L).toInt().coerceAtLeast(0),
+                                thumbnailUrl = snap.thumbnailUrl,
+                                album = snap.album?.let { MediaMetadata.Album(id = "", title = it) },
+                            )
+                        }
+                        queueTitle.value = snap.queueTitle ?: snap.deviceName
+                        playbackState.value = if (snap.trackId != null) Player.STATE_READY else Player.STATE_IDLE
+                        playWhenReady.value = snap.isPlaying
+                        shuffleModeEnabled.value = snap.shuffleEnabled
+                        repeatMode.value = snap.repeatMode
+                        currentMediaItemIndex.value = snap.currentIndex
+                        currentWindowIndex.value = snap.currentIndex
+                        nextMediaMetadata.value = snap.queue.getOrNull(snap.currentIndex + 1)?.toMediaMetadata()
+                        canSkipPrevious.value = snap.queue.isNotEmpty()
+                        canSkipNext.value = snap.currentIndex < snap.queue.lastIndex
+                    } else if (!remoteControlling) {
+                        attachedPlayer?.let { updateAttachedPlayer(it) }
                     }
                 }
             }
@@ -241,6 +296,7 @@ class PlayerConnection(
         attachedPlayer?.removeListener(this)
         attachedPlayer = newPlayer
         newPlayer.addListener(this)
+        if (isControllingRemote.value) return
         
         // Refresh all state from new player
         playbackState.value = newPlayer.playbackState
@@ -264,6 +320,51 @@ class PlayerConnection(
         // Block if Listen Together guest (unless internal sync)
         if (!allowInternalSync && shouldBlockPlaybackChanges?.invoke() == true) {
             Timber.tag(TAG).d("playQueue blocked - Listen Together guest")
+            return
+        }
+        if (viviConnectManager.isControllingRemote.value) {
+            when (queue) {
+                is ListQueue -> {
+                    val songs = queue.items.mapNotNull { it.metadata }.map { ConnectQueueItem.fromMediaMetadata(it) }
+                    if (songs.isNotEmpty()) {
+                        viviConnectManager.sendCommand(
+                            ConnectCommand(
+                                type = "PLAY_QUEUE_LIST",
+                                songs = songs,
+                                index = queue.startIndex,
+                                queueTitle = queue.title,
+                            ),
+                        )
+                    }
+                }
+                else -> {
+                    val preload = queue.preloadItem
+                    if (preload != null) {
+                        viviConnectManager.sendCommand(
+                            ConnectCommand(
+                                type = "PLAY_SONG",
+                                song = ConnectQueueItem.fromMediaMetadata(preload),
+                            ),
+                        )
+                    } else {
+                        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                            runCatching { queue.getInitialStatus() }.onSuccess { status ->
+                                val songs = status.items.mapNotNull { it.metadata }.map { ConnectQueueItem.fromMediaMetadata(it) }
+                                if (songs.isNotEmpty()) {
+                                    viviConnectManager.sendCommand(
+                                        ConnectCommand(
+                                            type = "PLAY_QUEUE_LIST",
+                                            songs = songs,
+                                            index = status.mediaItemIndex,
+                                            queueTitle = status.title,
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             return
         }
         if (!playerReadinessFlow.value) {
@@ -306,6 +407,13 @@ class PlayerConnection(
             Timber.tag("PlayerConnection").d("playNext blocked - Listen Together guest")
             return
         }
+        if (viviConnectManager.isControllingRemote.value) {
+            val songs = items.mapNotNull { it.metadata }.map { ConnectQueueItem.fromMediaMetadata(it) }
+            if (songs.isNotEmpty()) {
+                viviConnectManager.sendCommand(ConnectCommand(type = "PLAY_NEXT", songs = songs))
+            }
+            return
+        }
         try {
             service.playNext(items)
         } catch (e: Exception) {
@@ -322,6 +430,13 @@ class PlayerConnection(
             Timber.tag("PlayerConnection").d("addToQueue blocked - Listen Together guest")
             return
         }
+        if (viviConnectManager.isControllingRemote.value) {
+            val songs = items.mapNotNull { it.metadata }.map { ConnectQueueItem.fromMediaMetadata(it) }
+            if (songs.isNotEmpty()) {
+                viviConnectManager.sendCommand(ConnectCommand(type = "ADD_TO_QUEUE", songs = songs))
+            }
+            return
+        }
         try {
             service.addToQueue(items)
         } catch (e: Exception) {
@@ -330,7 +445,62 @@ class PlayerConnection(
         }
     }
 
+    fun removeArtistFromQueue(artistId: String?, artistName: String) {
+        val targetName = artistName.trim().lowercase()
+        runCatching {
+            val p = attachedPlayer ?: player
+            val currentIdx = p.currentMediaItemIndex
+            var currentMatched = false
+            for (i in (p.mediaItemCount - 1) downTo 0) {
+                val meta = p.getMediaItemAt(i).metadata ?: continue
+                val matches = meta.artists.any { a ->
+                    (!artistId.isNullOrBlank() && a.id == artistId) ||
+                        (targetName.isNotBlank() && a.name.trim().lowercase() == targetName)
+                }
+                if (matches) {
+                    if (i == currentIdx) {
+                        currentMatched = true
+                    } else {
+                        p.removeMediaItem(i)
+                    }
+                }
+            }
+            if (currentMatched) {
+                if (p.hasNextMediaItem()) {
+                    p.seekToNextMediaItem()
+                } else {
+                    p.pause()
+                }
+                val newCur = p.currentMediaItemIndex
+                if (newCur >= 0 && newCur < p.mediaItemCount) {
+                    val curMeta = p.getMediaItemAt(newCur).metadata
+                    val stillMatches = curMeta?.artists?.any { a ->
+                        (!artistId.isNullOrBlank() && a.id == artistId) ||
+                            (targetName.isNotBlank() && a.name.trim().lowercase() == targetName)
+                    } == true
+                    if (!stillMatches) {
+                        for (i in (p.mediaItemCount - 1) downTo 0) {
+                            if (i == newCur) continue
+                            val m = p.getMediaItemAt(i).metadata ?: continue
+                            if (m.artists.any { a ->
+                                    (!artistId.isNullOrBlank() && a.id == artistId) ||
+                                        (targetName.isNotBlank() && a.name.trim().lowercase() == targetName)
+                                }
+                            ) {
+                                p.removeMediaItem(i)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fun toggleLike() {
+        if (viviConnectManager.isControllingRemote.value) {
+            viviConnectManager.sendCommand(ConnectCommand(type = "TOGGLE_LIKE"))
+            return
+        }
         try {
             service.toggleLike()
         } catch (e: Exception) {
@@ -339,10 +509,19 @@ class PlayerConnection(
     }
 
     fun toggleMute() {
+        if (viviConnectManager.isControllingRemote.value) {
+            viviConnectManager.sendCommand(ConnectCommand(type = "TOGGLE_MUTE"))
+            return
+        }
         service.toggleMute()
     }
 
     fun setMuted(muted: Boolean) {
+        if (viviConnectManager.isControllingRemote.value) {
+            val targetVol = if (muted) 0f else (remoteSnapshot.value?.volume?.takeIf { it > 0f } ?: 1f)
+            viviConnectManager.sendCommand(ConnectCommand(type = "SET_VOLUME", volume = targetVol))
+            return
+        }
         service.setMuted(muted)
     }
 
@@ -355,12 +534,16 @@ class PlayerConnection(
     }
 
     /**
-     * Toggle play/pause - handles Cast when active
+     * Toggle play/pause - handles Vivi Connect & Cast when active
      */
     fun togglePlayPause() {
         // Block if Listen Together guest (unless internal sync)
         if (!allowInternalSync && shouldBlockPlaybackChanges?.invoke() == true) {
             Timber.tag(TAG).d("togglePlayPause blocked - Listen Together guest")
+            return
+        }
+        if (viviConnectManager.isControllingRemote.value) {
+            viviConnectManager.sendCommand(ConnectCommand(type = "TOGGLE_PLAY_PAUSE"))
             return
         }
         try {
@@ -380,12 +563,16 @@ class PlayerConnection(
     }
     
     /**
-     * Start playback - handles Cast when active
+     * Start playback - handles Vivi Connect & Cast when active
      */
     fun play() {
         // Block if Listen Together guest (unless internal sync)
         if (!allowInternalSync && shouldBlockPlaybackChanges?.invoke() == true) {
             Timber.tag(TAG).d("play blocked - Listen Together guest")
+            return
+        }
+        if (viviConnectManager.isControllingRemote.value) {
+            viviConnectManager.sendCommand(ConnectCommand(type = "PLAY"))
             return
         }
         try {
@@ -404,12 +591,16 @@ class PlayerConnection(
     }
     
     /**
-     * Pause playback - handles Cast when active
+     * Pause playback - handles Vivi Connect & Cast when active
      */
     fun pause() {
         // Block if Listen Together guest (unless internal sync)
         if (!allowInternalSync && shouldBlockPlaybackChanges?.invoke() == true) {
             Timber.tag(TAG).d("pause blocked - Listen Together guest")
+            return
+        }
+        if (viviConnectManager.isControllingRemote.value) {
+            viviConnectManager.sendCommand(ConnectCommand(type = "PAUSE"))
             return
         }
         try {
@@ -425,12 +616,16 @@ class PlayerConnection(
     }
 
     /**
-     * Seek to position - handles Cast when active
+     * Seek to position - handles Vivi Connect & Cast when active
      */
     fun seekTo(position: Long) {
         // Block if Listen Together guest (unless internal sync)
         if (!allowInternalSync && shouldBlockPlaybackChanges?.invoke() == true) {
             Timber.tag(TAG).d("seekTo blocked - Listen Together guest")
+            return
+        }
+        if (viviConnectManager.isControllingRemote.value) {
+            viviConnectManager.sendCommand(ConnectCommand(type = "SEEK_TO", positionMs = position.coerceAtLeast(0L)))
             return
         }
         try {
@@ -449,6 +644,11 @@ class PlayerConnection(
         // Block if Listen Together guest (unless internal sync)
         if (!allowInternalSync && shouldBlockPlaybackChanges?.invoke() == true) {
             Timber.tag(TAG).d("seekToNext blocked - Listen Together guest")
+            return
+        }
+        if (viviConnectManager.isControllingRemote.value) {
+            viviConnectManager.sendCommand(ConnectCommand(type = "SKIP_NEXT"))
+            onSkipNext?.invoke()
             return
         }
         try {
@@ -483,6 +683,11 @@ class PlayerConnection(
         // Block if Listen Together guest (unless internal sync)
         if (!allowInternalSync && shouldBlockPlaybackChanges?.invoke() == true) {
             Timber.tag(TAG).d("seekToPrevious blocked - Listen Together guest")
+            return
+        }
+        if (viviConnectManager.isControllingRemote.value) {
+            viviConnectManager.sendCommand(ConnectCommand(type = "SKIP_PREV"))
+            onSkipPrevious?.invoke()
             return
         }
         try {
@@ -524,6 +729,10 @@ class PlayerConnection(
     }
 
     fun seekToQueueItem(index: Int) {
+        if (viviConnectManager.isControllingRemote.value) {
+            viviConnectManager.sendCommand(ConnectCommand(type = "JUMP_TO_QUEUE_INDEX", index = index))
+            return
+        }
         if (!service.manualSeekToIndexWithCrossfade(index)) {
             service.cancelCrossfadeIfActive()
             player.seekToDefaultPosition(index)
@@ -532,6 +741,7 @@ class PlayerConnection(
     }
 
     override fun onPlaybackStateChanged(state: Int) {
+        if (isControllingRemote.value) return
         if (isCrossfading.value && state == Player.STATE_ENDED) {
             return
         }
@@ -543,6 +753,7 @@ class PlayerConnection(
         newPlayWhenReady: Boolean,
         reason: Int,
     ) {
+        if (isControllingRemote.value) return
         if (isCrossfading.value && reason != Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
             return
         }
@@ -553,6 +764,7 @@ class PlayerConnection(
         mediaItem: MediaItem?,
         reason: Int,
     ) {
+        if (isControllingRemote.value) return
         mediaMetadata.value = mediaItem?.metadata
         val p = attachedPlayer ?: player
         currentMediaItemIndex.value = p.currentMediaItemIndex
@@ -568,6 +780,7 @@ class PlayerConnection(
         timeline: Timeline,
         reason: Int,
     ) {
+        if (isControllingRemote.value) return
         val p = attachedPlayer ?: player
         mediaMetadata.value = p.currentMetadata
         queueWindows.value = p.getQueueWindows()
@@ -578,6 +791,7 @@ class PlayerConnection(
     }
 
     override fun onShuffleModeEnabledChanged(enabled: Boolean) {
+        if (isControllingRemote.value) return
         val p = attachedPlayer ?: player
         shuffleModeEnabled.value = enabled
         queueWindows.value = p.getQueueWindows()
@@ -586,6 +800,7 @@ class PlayerConnection(
     }
 
     override fun onRepeatModeChanged(mode: Int) {
+        if (isControllingRemote.value) return
         repeatMode.value = mode
         updateCanSkipPreviousAndNext()
     }

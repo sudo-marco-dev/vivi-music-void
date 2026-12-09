@@ -186,22 +186,28 @@ fun MiniPlayer(
     // Create stable progress state - doesn't cause recomposition on position changes
     val progressState = remember { ProgressState(positionState, durationState) }
 
-    if (useAppleMiniPlayer) {
-        AppleMiniPlayer(
-            progressState = progressState,
-            modifier = modifier
+    Column(modifier = modifier.fillMaxWidth()) {
+        com.music.vivi.connect.ViviConnectBanner(
+            compact = true,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
         )
-    } else if (useNewMiniPlayerDesign) {
-        NewMiniPlayer(
-            progressState = progressState,
-            modifier = modifier
-        )
-    } else {
-        Box(modifier = modifier.fillMaxWidth()) {
-            LegacyMiniPlayer(
+        if (useAppleMiniPlayer) {
+            AppleMiniPlayer(
                 progressState = progressState,
-                modifier = Modifier.align(Alignment.Center)
+                modifier = Modifier.fillMaxWidth()
             )
+        } else if (useNewMiniPlayerDesign) {
+            NewMiniPlayer(
+                progressState = progressState,
+                modifier = Modifier.fillMaxWidth()
+            )
+        } else {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                LegacyMiniPlayer(
+                    progressState = progressState,
+                    modifier = Modifier.align(Alignment.Center)
+                )
+            }
         }
     }
 }

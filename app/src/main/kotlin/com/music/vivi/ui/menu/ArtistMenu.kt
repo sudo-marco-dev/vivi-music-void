@@ -241,6 +241,33 @@ fun ArtistMenu(
                                 update(artist.artist.toggleLike())
                             }
                         }
+                    ),
+                    Material3MenuItemData(
+                        title = { Text(text = stringResource(R.string.dont_play_this_artist)) },
+                        icon = {
+                            Icon(
+                                painter = painterResource(R.drawable.block),
+                                contentDescription = null,
+                            )
+                        },
+                        onClick = {
+                            coroutineScope.launch(Dispatchers.IO) {
+                                com.music.vivi.utils.PureMusicFilter.blockArtist(
+                                    context = context,
+                                    artistId = artist.id,
+                                    artistName = artist.artist.name,
+                                )
+                                withContext(Dispatchers.Main) {
+                                    playerConnection.removeArtistFromQueue(artist.id, artist.artist.name)
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        context.getString(R.string.blocked_artist_toast, artist.artist.name),
+                                        android.widget.Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            }
+                            onDismiss()
+                        }
                     )
                 )
             )

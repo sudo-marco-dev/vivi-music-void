@@ -276,6 +276,9 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var listenTogetherManager: com.music.vivi.listentogether.ListenTogetherManager
 
+    @Inject
+    lateinit var viviConnectManager: com.music.vivi.connect.ViviConnectManager
+
     private val gitHubViewModel: GitHubViewModel by viewModels()
 
     private lateinit var navController: NavHostController
@@ -286,7 +289,8 @@ class MainActivity : ComponentActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (desktopKeyboardHandler.isActive) {
-            if (desktopKeyboardHandler.handlePreComposeKeyEvent(event)) return true
+            val isTextEditorFocused = currentFocus?.onCheckIsTextEditor() == true
+            if (desktopKeyboardHandler.handlePreComposeKeyEvent(event, isTextEditorFocused)) return true
             val handled = super.dispatchKeyEvent(event)
             if (handled) return true
             return desktopKeyboardHandler.handlePostComposeKeyEvent(event)
@@ -1093,6 +1097,7 @@ class MainActivity : ComponentActivity() {
                     LocalShimmerTheme provides ShimmerTheme,
                     LocalSyncUtils provides syncUtils,
                     LocalListenTogetherManager provides listenTogetherManager,
+                    com.music.vivi.connect.LocalViviConnectManager provides viviConnectManager,
                     LocalSnackbarHostState provides snackbarHostState,
                     LocalNavHazeState provides navHazeState,
                     LocalIsDesktopMode provides isDesktopMode,

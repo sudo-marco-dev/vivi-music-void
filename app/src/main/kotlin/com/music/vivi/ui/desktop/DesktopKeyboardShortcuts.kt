@@ -54,8 +54,11 @@ class DesktopKeyboardHandler {
     var bottomSheetPageState: BottomSheetPageState? = null
     var onCollapseSearchDropdown: (() -> Unit)? = null
 
-    fun handlePreComposeKeyEvent(event: KeyEvent): Boolean {
-        if (!isActive || event.action != KeyEvent.ACTION_DOWN) return false
+    fun handlePreComposeKeyEvent(
+        event: KeyEvent,
+        isTextEditorFocused: Boolean = false,
+    ): Boolean {
+        if (!isActive) return false
 
         val ctrl = event.isCtrlPressed
         val alt = event.isAltPressed
@@ -63,6 +66,18 @@ class DesktopKeyboardHandler {
         val meta = event.isMetaPressed
         val pc = playerConnection
         val ds = desktopState
+        val isEditingText = isTextEditorFocused || (ds?.isTextInputFocused == true)
+
+        // Consume both ACTION_DOWN and ACTION_UP for Spacebar when not editing text so focused
+        // Compose buttons/cards never intercept Space as an accessibility click or swallow it.
+        if (event.keyCode == KeyEvent.KEYCODE_SPACE && !ctrl && !alt && !shift && !meta && !isEditingText) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                pc?.togglePlayPause()
+            }
+            return event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP
+        }
+
+        if (event.action != KeyEvent.ACTION_DOWN) return false
 
         if (ctrl && !alt && !shift && !meta) {
             when (event.keyCode) {
@@ -143,135 +158,169 @@ class DesktopKeyboardHandler {
             }
         }
 
+        if (!isEditingText) {
+            if (shift && !ctrl && !alt && !meta) {
+                when (event.keyCode) {
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        seekRelative(pc, +5_000L)
+                        return true
+                    }
+                    KeyEvent.KEYCODE_DPAD_LEFT -> {
+                        seekRelative(pc, -5_000L)
+                        return true
+                    }
+                    KeyEvent.KEYCODE_SLASH -> {
+                        if (event.repeatCount == 0) {
+                            ds?.let { it.isShortcutsDialogOpen = !it.isShortcutsDialogOpen }
+                        }
+                        return true
+                    }
+                }
+            }
+
+            if (!ctrl && !alt && !shift && !meta && event.repeatCount == 0) {
+                when (event.keyCode) {
+                    KeyEvent.KEYCODE_M -> {
+                        pc?.toggleMute()
+                        return true
+                    }
+                    KeyEvent.KEYCODE_S -> {
+                        pc?.let { conn ->
+                            if (conn.shouldBlockPlaybackChanges?.invoke() != true) {
+                                if (conn.isControllingRemote.value) {
+                                    conn.viviConnectManager.sendCommand(
+                                        com.music.vivi.connect.ConnectCommand(
+                                            type = "SET_SHUFFLE",
+                                            enabled = !conn.shuffleModeEnabled.value,
+                                        ),
+                                    )
+                                } else {
+                                    runCatching {
+                                        conn.player.shuffleModeEnabled = !conn.player.shuffleModeEnabled
+                                    }
+                                }
+                            }
+                        }
+                        return true
+                    }
+                    KeyEvent.KEYCODE_R -> {
+                        pc?.let { conn ->
+                            if (conn.shouldBlockPlaybackChanges?.invoke() != true) {
+                                if (conn.isControllingRemote.value) {
+                                    conn.viviConnectManager.sendCommand(
+                                        com.music.vivi.connect.ConnectCommand(type = "CYCLE_REPEAT"),
+                                    )
+                                } else {
+                                    runCatching { conn.player.toggleRepeatMode() }
+                                }
+                            }
+                        }
+                        return true
+                    }
+                    KeyEvent.KEYCODE_L -> {
+                        ds?.toggleRightPane(DesktopRightPaneTab.LYRICS)
+                        return true
+                    }
+                    KeyEvent.KEYCODE_Q -> {
+                        ds?.toggleRightPane(DesktopRightPaneTab.QUEUE)
+                        return true
+                    }
+                    KeyEvent.KEYCODE_N -> {
+                        ds?.toggleRightPane(DesktopRightPaneTab.NOW_PLAYING)
+                        return true
+                    }
+                    KeyEvent.KEYCODE_F -> {
+                        ds?.let { it.isFullscreenPlayerOpen = !it.isFullscreenPlayerOpen }
+                        return true
+                    }
+                    KeyEvent.KEYCODE_SLASH -> {
+                        ds?.requestSearchFocus()
+                        return true
+                    }
+                    KeyEvent.KEYCODE_ESCAPE -> {
+                        when {
+                            ds?.isShortcutsDialogOpen == true -> {
+                                ds.isShortcutsDialogOpen = false
+                                return true
+                            }
+                            menuState?.isVisible == true -> {
+                                menuState?.dismiss()
+                                return true
+                            }
+                            bottomSheetPageState?.isVisible == true -> {
+                                bottomSheetPageState?.dismiss()
+                                return true
+                            }
+                            ds?.isFullscreenPlayerOpen == true -> {
+                                ds.isFullscreenPlayerOpen = false
+                                return true
+                            }
+                            else -> {
+                                onCollapseSearchDropdown?.invoke()
+                                return false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         return false
     }
 
     /**
-     * Runs ONLY after View/Compose hierarchy had a chance to handle the key event.
-     * Because TextFields consume letter/space/slash keys during `super.dispatchKeyEvent`,
-     * single-key shortcuts here never interfere with typing in search or dialogs.
+     * Kept for fallback overlay dismissal after Compose key routing.
      */
     fun handlePostComposeKeyEvent(event: KeyEvent): Boolean {
         if (!isActive || event.action != KeyEvent.ACTION_DOWN) return false
-
-        val ctrl = event.isCtrlPressed
-        val alt = event.isAltPressed
-        val shift = event.isShiftPressed
-        val meta = event.isMetaPressed
-        val pc = playerConnection
         val ds = desktopState
-
-        if (shift && !ctrl && !alt && !meta) {
-            when (event.keyCode) {
-                KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    seekRelative(pc, +5_000L)
+        if (event.keyCode == KeyEvent.KEYCODE_ESCAPE && event.repeatCount == 0) {
+            when {
+                ds?.isShortcutsDialogOpen == true -> {
+                    ds.isShortcutsDialogOpen = false
                     return true
                 }
-                KeyEvent.KEYCODE_DPAD_LEFT -> {
-                    seekRelative(pc, -5_000L)
+                menuState?.isVisible == true -> {
+                    menuState?.dismiss()
                     return true
                 }
-                KeyEvent.KEYCODE_SLASH -> {
-                    if (event.repeatCount == 0) {
-                        ds?.let { it.isShortcutsDialogOpen = !it.isShortcutsDialogOpen }
-                    }
+                bottomSheetPageState?.isVisible == true -> {
+                    bottomSheetPageState?.dismiss()
+                    return true
+                }
+                ds?.isFullscreenPlayerOpen == true -> {
+                    ds.isFullscreenPlayerOpen = false
                     return true
                 }
             }
         }
-
-        if (!ctrl && !alt && !shift && !meta && event.repeatCount == 0) {
-            when (event.keyCode) {
-                KeyEvent.KEYCODE_SPACE -> {
-                    pc?.togglePlayPause()
-                    return true
-                }
-                KeyEvent.KEYCODE_M -> {
-                    pc?.toggleMute()
-                    return true
-                }
-                KeyEvent.KEYCODE_S -> {
-                    pc?.let { conn ->
-                        if (conn.shouldBlockPlaybackChanges?.invoke() != true) {
-                            runCatching {
-                                conn.player.shuffleModeEnabled = !conn.player.shuffleModeEnabled
-                            }
-                        }
-                    }
-                    return true
-                }
-                KeyEvent.KEYCODE_R -> {
-                    pc?.let { conn ->
-                        if (conn.shouldBlockPlaybackChanges?.invoke() != true) {
-                            runCatching { conn.player.toggleRepeatMode() }
-                        }
-                    }
-                    return true
-                }
-                KeyEvent.KEYCODE_L -> {
-                    ds?.toggleRightPane(DesktopRightPaneTab.LYRICS)
-                    return true
-                }
-                KeyEvent.KEYCODE_Q -> {
-                    ds?.toggleRightPane(DesktopRightPaneTab.QUEUE)
-                    return true
-                }
-                KeyEvent.KEYCODE_N -> {
-                    ds?.toggleRightPane(DesktopRightPaneTab.NOW_PLAYING)
-                    return true
-                }
-                KeyEvent.KEYCODE_F -> {
-                    ds?.let { it.isFullscreenPlayerOpen = !it.isFullscreenPlayerOpen }
-                    return true
-                }
-                KeyEvent.KEYCODE_SLASH -> {
-                    ds?.requestSearchFocus()
-                    return true
-                }
-                KeyEvent.KEYCODE_ESCAPE -> {
-                    when {
-                        ds?.isShortcutsDialogOpen == true -> {
-                            ds.isShortcutsDialogOpen = false
-                            return true
-                        }
-                        menuState?.isVisible == true -> {
-                            menuState?.dismiss()
-                            return true
-                        }
-                        bottomSheetPageState?.isVisible == true -> {
-                            bottomSheetPageState?.dismiss()
-                            return true
-                        }
-                        ds?.isFullscreenPlayerOpen == true -> {
-                            ds.isFullscreenPlayerOpen = false
-                            return true
-                        }
-                        else -> {
-                            onCollapseSearchDropdown?.invoke()
-                            return false
-                        }
-                    }
-                }
-            }
-        }
-
         return false
     }
 
     private fun navigateTopLevel(route: String) {
         val nav = navController ?: return
-        desktopState?.isFullscreenPlayerOpen = false
-        nav.navigate(route) {
-            popUpTo(nav.graph.startDestinationId) {
-                saveState = true
+        val ds = desktopState
+        if (ds != null) {
+            ds.navigateToTopLevel(nav, route)
+        } else {
+            nav.navigate(route) {
+                popUpTo(nav.graph.startDestinationId) { saveState = false }
+                launchSingleTop = true
+                restoreState = false
             }
-            launchSingleTop = true
-            restoreState = true
         }
     }
 
     private fun seekRelative(pc: PlayerConnection?, deltaMs: Long) {
         if (pc == null) return
+        if (pc.isControllingRemote.value) {
+            val snap = pc.remoteSnapshot.value ?: return
+            val cur = pc.viviConnectManager.estimateInterpolatedPosition(snap)
+            val dur = snap.durationMs.coerceAtLeast(0L)
+            val target = (cur + deltaMs).coerceIn(0L, if (dur > 0L) dur else Long.MAX_VALUE)
+            pc.seekTo(target)
+            return
+        }
         val castHandler = runCatching { pc.service.castConnectionHandler }.getOrNull()
         if (castHandler?.isCasting?.value == true) {
             val dur = castHandler.castDuration.value.coerceAtLeast(0L)
@@ -288,6 +337,14 @@ class DesktopKeyboardHandler {
 
     private fun adjustVolume(pc: PlayerConnection?, delta: Float) {
         if (pc == null) return
+        if (pc.isControllingRemote.value) {
+            val cur = pc.remoteSnapshot.value?.volume ?: 1f
+            val next = (cur + delta).coerceIn(0f, 1f)
+            pc.viviConnectManager.sendCommand(
+                com.music.vivi.connect.ConnectCommand(type = "SET_VOLUME", volume = next),
+            )
+            return
+        }
         val castHandler = runCatching { pc.service.castConnectionHandler }.getOrNull()
         if (castHandler?.isCasting?.value == true) {
             val next = (castHandler.castVolume.value + delta).coerceIn(0f, 1f)

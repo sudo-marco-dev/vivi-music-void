@@ -51,23 +51,22 @@ constructor(
     @OptIn(ExperimentalCoroutinesApi::class)
     val likedSongs =
         context.dataStore.data
-            .map {
-                Triple(
-                    it[SongSortTypeKey].toEnum(SongSortType.CREATE_DATE) to (it[SongSortDescendingKey]
+            .map { prefs ->
+                Pair(
+                    prefs[SongSortTypeKey].toEnum(SongSortType.CREATE_DATE) to (prefs[SongSortDescendingKey]
                         ?: true),
-                    it[HideExplicitKey] ?: false,
-                    it[HideVideoSongsKey] ?: false
+                    com.music.vivi.utils.PureMusicConfig.fromPreferences(prefs),
                 )
             }
             .distinctUntilChanged()
-            .flatMapLatest { (sortDesc, hideExplicit, hideVideoSongs) ->
+            .flatMapLatest { (sortDesc, config) ->
                 val (sortType, descending) = sortDesc
                 when (playlist) {
                     "liked" -> database.likedSongs(sortType, descending)
-                        .map { it.filterExplicit(hideExplicit).filterVideoSongs(hideVideoSongs) }
+                        .map { com.music.vivi.utils.PureMusicFilter.filterLocalSongs(it, config) }
 
                     "downloaded" -> database.downloadedSongs(sortType, descending)
-                        .map { it.filterExplicit(hideExplicit).filterVideoSongs(hideVideoSongs) }
+                        .map { com.music.vivi.utils.PureMusicFilter.filterLocalSongs(it, config) }
 
                     else -> kotlinx.coroutines.flow.flowOf(emptyList())
                 }

@@ -37,6 +37,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -60,6 +61,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavController
+import com.music.innertube.models.AlbumItem
+import com.music.innertube.models.ArtistItem
+import com.music.innertube.models.PlaylistItem
 import com.music.innertube.models.SongItem
 import com.music.innertube.models.WatchEndpoint
 import com.music.vivi.LocalPlayerAwareWindowInsets
@@ -76,6 +80,9 @@ import com.music.vivi.ui.component.YouTubeListItem
 import com.music.vivi.ui.component.shimmer.GridItemPlaceHolder
 import com.music.vivi.ui.component.shimmer.ShimmerHost
 import com.music.vivi.ui.component.shimmer.TextPlaceholder
+import com.music.vivi.ui.menu.YouTubeAlbumMenu
+import com.music.vivi.ui.menu.YouTubeArtistMenu
+import com.music.vivi.ui.menu.YouTubePlaylistMenu
 import com.music.vivi.ui.menu.YouTubeSongMenu
 import com.music.vivi.ui.utils.SnapLayoutInfoProvider
 import com.music.vivi.ui.utils.backToMain
@@ -101,6 +108,7 @@ fun ChartsScreen(
 
     val chartsPage by viewModel.chartsPage.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
+    val error by viewModel.error.collectAsState()
 
     val lazyListState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
@@ -134,7 +142,7 @@ fun ChartsScreen(
                 .fillMaxSize()
                 .padding(paddingValues),
         ) {
-            if (isLoading || chartsPage == null) {
+            if (isLoading && chartsPage == null) {
                 ShimmerHost(
                     modifier = Modifier.fillMaxSize(),
                 ) {
@@ -207,6 +215,31 @@ fun ChartsScreen(
                         }
                     }
                 }
+            } else if (chartsPage?.sections.isNullOrEmpty()) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.trending_up),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(48.dp),
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = error ?: stringResource(R.string.desktop_charts_empty),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Button(onClick = { viewModel.loadCharts() }) {
+                        Text(text = stringResource(R.string.retry))
+                    }
+                }
             } else {
                 LazyColumn(
                     state = lazyListState,
@@ -214,21 +247,23 @@ fun ChartsScreen(
                         .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
                         .asPaddingValues(),
                 ) {
-                    chartsPage?.sections?.filter { it.title != "Top music videos" }?.forEach { section ->
+                    chartsPage?.sections?.forEach { section ->
                         val sectionSongs = section.items.filterIsInstance<SongItem>().distinctBy { it.id }
+                        val sectionOtherItems = section.items.filterNot { it is SongItem }.distinctBy { it.id }
 
-                        if (isDesktop) {
-                            item(key = "desktop_section_${section.title}") {
-                                val sectionTitle = when (section.title) {
-                                    "Trending" -> stringResource(R.string.trending)
-                                    else -> section.title.ifEmpty { stringResource(R.string.charts) }
-                                }
-                                DesktopHorizontalGridShelf(
-                                    title = sectionTitle,
-                                    rows = 4,
-                                    gridHeight = ListItemHeight * 4 + 8.dp,
-                                    modifier = Modifier.animateItem(),
-                                ) {
+                        if (sectionSongs.isNotEmpty() && section.title != "Top music videos") {
+                            if (isDesktop) {
+                                item(key = "desktop_section_${section.title}") {
+                                    val sectionTitle = when (section.title) {
+                                        "Trending" -> stringResource(R.string.trending)
+                                        else -> section.title.ifEmpty { stringResource(R.string.charts) }
+                                    }
+                                    DesktopHorizontalGridShelf(
+                                        title = sectionTitle,
+                                        rows = 4.coerceAtMost(sectionSongs.size),
+                                        gridHeight = ListItemHeight * 4.coerceAtMost(sectionSongs.size) + 8.dp,
+                                        modifier = Modifier.animateItem(),
+                                    ) {
                                     itemsIndexed(
                                         items = sectionSongs,
                                         key = { _, it -> it.id },
@@ -378,6 +413,101 @@ fun ChartsScreen(
                                                             }
                                                         },
                                                     ),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        } // end if (sectionSongs.isNotEmpty() && section.title != "Top music videos")
+
+                        if (sectionOtherItems.isNotEmpty()) {
+                            val sectionTitle = when (section.title) {
+                                "Trending" -> stringResource(R.string.trending)
+                                else -> section.title.ifEmpty { stringResource(R.string.charts) }
+                            }
+                            if (isDesktop) {
+                                item(key = "desktop_other_${section.title}") {
+                                    DesktopHorizontalRowShelf(
+                                        title = sectionTitle,
+                                        items = sectionOtherItems,
+                                        key = { "chart_other_${it.id}" },
+                                        modifier = Modifier.animateItem(),
+                                    ) { item ->
+                                        DesktopYtMediaCard(
+                                            item = item,
+                                            navController = navController,
+                                            mediaMetadata = mediaMetadata,
+                                            isPlaying = isPlaying,
+                                        )
+                                    }
+                                }
+                            } else {
+                                item(key = "other_title_${section.title}") {
+                                    NavigationTitle(
+                                        title = sectionTitle,
+                                        modifier = Modifier.animateItem(),
+                                    )
+                                }
+                                item(key = "other_content_${section.title}") {
+                                    LazyRow(
+                                        contentPadding = WindowInsets.systemBars
+                                            .only(WindowInsetsSides.Horizontal)
+                                            .asPaddingValues(),
+                                        modifier = Modifier.animateItem(),
+                                    ) {
+                                        items(
+                                            items = sectionOtherItems,
+                                            key = { "chart_m_other_${it.id}" },
+                                        ) { item ->
+                                            YouTubeGridItem(
+                                                item = item,
+                                                isActive = item.id == mediaMetadata?.id || item.id == mediaMetadata?.album?.id,
+                                                isPlaying = isPlaying,
+                                                coroutineScope = coroutineScope,
+                                                modifier = Modifier
+                                                    .combinedClickable(
+                                                        onClick = {
+                                                            when (item) {
+                                                                is AlbumItem -> navController.navigate("album/${item.id}")
+                                                                is ArtistItem -> navController.navigate("artist/${item.id}")
+                                                                is PlaylistItem -> navController.navigate("online_playlist/${item.id}")
+                                                                is SongItem -> playerConnection.playQueue(
+                                                                    YouTubeQueue(
+                                                                        endpoint = item.endpoint ?: WatchEndpoint(videoId = item.id),
+                                                                        preloadItem = item.toMediaMetadata(),
+                                                                    ),
+                                                                )
+                                                            }
+                                                        },
+                                                        onLongClick = {
+                                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                            menuState.show {
+                                                                when (item) {
+                                                                    is AlbumItem -> YouTubeAlbumMenu(
+                                                                        albumItem = item,
+                                                                        navController = navController,
+                                                                        onDismiss = menuState::dismiss,
+                                                                    )
+                                                                    is ArtistItem -> YouTubeArtistMenu(
+                                                                        artist = item,
+                                                                        onDismiss = menuState::dismiss,
+                                                                    )
+                                                                    is PlaylistItem -> YouTubePlaylistMenu(
+                                                                        playlist = item,
+                                                                        coroutineScope = coroutineScope,
+                                                                        onDismiss = menuState::dismiss,
+                                                                    )
+                                                                    is SongItem -> YouTubeSongMenu(
+                                                                        song = item,
+                                                                        navController = navController,
+                                                                        onDismiss = menuState::dismiss,
+                                                                    )
+                                                                }
+                                                            }
+                                                        },
+                                                    )
+                                                    .animateItem(),
                                             )
                                         }
                                     }

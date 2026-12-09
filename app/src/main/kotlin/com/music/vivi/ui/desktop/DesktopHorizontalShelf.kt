@@ -6,6 +6,9 @@
 package com.music.vivi.ui.desktop
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -67,6 +70,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -309,6 +313,7 @@ fun <T> DesktopHorizontalRowShelf(
                 items(
                     items = items,
                     key = key,
+                    contentType = { "shelf_card" },
                 ) { item ->
                     itemContent(item)
                 }
@@ -361,7 +366,7 @@ fun DesktopHorizontalGridShelf(
             rows = GridCells.Fixed(rows),
             contentPadding = PaddingValues(horizontal = 24.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .height(gridHeight)
@@ -388,9 +393,13 @@ fun DesktopMediaCard(
     onPlayClick: (() -> Unit)? = null,
     onContextMenu: (() -> Unit)? = null,
 ) {
-    val context = LocalContext.current
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
+    val hoverScale by animateFloatAsState(
+        targetValue = if (isHovered) 1.02f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "cardHoverScale",
+    )
 
     val cardBg = when {
         isActive -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
@@ -403,6 +412,10 @@ fun DesktopMediaCard(
     Column(
         modifier = modifier
             .width(cardWidth)
+            .graphicsLayer {
+                scaleX = hoverScale
+                scaleY = hoverScale
+            }
             .clip(RoundedCornerShape(12.dp))
             .background(cardBg)
             .hoverable(interactionSource)
@@ -425,10 +438,7 @@ fun DesktopMediaCard(
                 .aspectRatio(1f),
         ) {
             AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(thumbnailUrl)
-                    .crossfade(true)
-                    .build(),
+                model = rememberSizedImageRequest(thumbnailUrl, cardWidth),
                 contentDescription = title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
@@ -534,7 +544,6 @@ fun DesktopSpeedDialCard(
     onPlayClick: (() -> Unit)? = null,
     onContextMenu: (() -> Unit)? = null,
 ) {
-    val context = LocalContext.current
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
 
@@ -564,10 +573,7 @@ fun DesktopSpeedDialCard(
             ),
     ) {
         AsyncImage(
-            model = ImageRequest.Builder(context)
-                .data(thumbnailUrl)
-                .crossfade(true)
-                .build(),
+            model = rememberSizedImageRequest(thumbnailUrl, 58.dp),
             contentDescription = title,
             contentScale = ContentScale.Crop,
             modifier = Modifier

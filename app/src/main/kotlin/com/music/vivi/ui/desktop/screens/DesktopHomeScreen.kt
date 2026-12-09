@@ -168,7 +168,13 @@ fun DesktopHomeScreen(
             modifier = Modifier.fillMaxSize(),
         ) {
             // Chips + Refresh row
-            item(key = "desktop_home_top_chips") {
+            item(key = "desktop_home_top_chips", contentType = "home_chips") {
+                val visibleChips = remember(homePage?.chips) {
+                    homePage?.chips
+                        ?.filter { !it.title.equals("Podcasts", ignoreCase = true) }
+                        ?.map { it to it.title }
+                        ?: emptyList()
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
@@ -177,10 +183,7 @@ fun DesktopHomeScreen(
                 ) {
                     Box(modifier = Modifier.weight(1f)) {
                         ChipsRow(
-                            chips = homePage?.chips
-                                ?.filter { !it.title.equals("Podcasts", ignoreCase = true) }
-                                ?.map { it to it.title }
-                                ?: emptyList(),
+                            chips = visibleChips,
                             currentValue = selectedChip,
                             onValueUpdate = { viewModel.toggleChip(it) },
                         )
@@ -212,8 +215,17 @@ fun DesktopHomeScreen(
             }
 
             if (selectedChip == null) {
+                item(key = "desktop_daylist_card", contentType = "daylist_card") {
+                    com.music.vivi.ui.component.DaylistCard(
+                        onOpenDaylist = { navController.navigate("daylist") },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp),
+                    )
+                }
+
                 if (announcement != null) {
-                    item(key = "desktop_announcement") {
+                    item(key = "desktop_announcement", contentType = "announcement") {
                         AnimatedVisibility(
                             visible = announcement != null,
                             enter = fadeIn() + expandVertically(),
@@ -234,7 +246,7 @@ fun DesktopHomeScreen(
                 }
 
                 if (shouldShowWrappedCard) {
-                    item(key = "desktop_wrapped") {
+                    item(key = "desktop_wrapped", contentType = "wrapped") {
                         Button(
                             onClick = {
                                 viewModel.markWrappedAsSeen()
@@ -270,9 +282,11 @@ fun DesktopHomeScreen(
             homeSections.forEach { section ->
                 when (section) {
                     HomeSection.SpeedDial -> {
-                        val dialItems = speedDialItems.take(speedDialCols * 2)
+                        val dialItems = remember(speedDialItems, speedDialCols) {
+                            speedDialItems.take(speedDialCols * 2)
+                        }
                         if (dialItems.isNotEmpty()) {
-                            item(key = "desktop_speed_dial") {
+                            item(key = "desktop_speed_dial", contentType = "speed_dial") {
                                 Column(
                                     verticalArrangement = Arrangement.spacedBy(10.dp),
                                     modifier = Modifier

@@ -1379,4 +1379,55 @@
     <string name="desktop_all">All</string>
     <string name="desktop_split_view">Split view</string>
     <string name="desktop_art_focus">Art focus</string>
+    <string name="desktop_lyrics_not_found">No lyrics found</string>
+    <string name="desktop_lyrics_retry">Retry</string>
+    <string name="desktop_charts_empty">Charts are temporarily unavailable</string>
+
+    <!-- Daylist -->
+    <string name="daylist_title">daylist</string>
+    <string name="daylist_your_daylist">Your Daylist</string>
+    <string name="daylist_subtitle_format">Updated %1$s · Next update at %2$s</string>
+    <string name="daylist_next_update_format">Next update at %1$s</string>
+    <string name="daylist_save_snapshot">Save snapshot</string>
+    <string name="daylist_snapshot_saved">Saved "%1$s" to your playlists</string>
+    <string name="daylist_refresh">Refresh daylist</string>
+    <string name="daylist_empty">Listen to a few songs to personalize your daylist</string>
+
+    <!-- Vivi Connect -->
+    <string name="vivi_connect_title">Vivi Connect (Local Wi-Fi)</string>
+    <string name="vivi_connect_allow_control">Allow remote control on this Wi-Fi</string>
+    <string name="vivi_connect_allow_control_desc">Let your phone or browser control playback, volume, and queue here</string>
+    <string name="vivi_connect_same_account">Same account · 1-tap connect</string>
+    <string name="vivi_connect_pin_required">PIN required</string>
+    <string name="vivi_connect_pin_title">Connect to %1$s</string>
+    <string name="vivi_connect_pin_prompt">Enter the 4-digit pairing PIN shown on that device</string>
+    <string name="vivi_connect_pin_label">4-digit PIN</string>
+    <string name="vivi_connect_pairing_pin">Pairing PIN: %1$s</string>
+    <string name="vivi_connect_playing_on">Playing on %1$s</string>
+    <string name="vivi_connect_transfer_here">Transfer here</string>
+    <string name="vivi_connect_disconnect">Disconnect</string>
+    <string name="vivi_connect_web_remote">QR Web Remote</string>
+    <string name="vivi_connect_web_remote_desc">Scan with any phone, iPhone, or PC browser on your Wi-Fi</string>
+    <string name="vivi_connect_copy_url">Copy URL</string>
+    <string name="vivi_connect_url_copied">Web Remote URL copied</string>
+    <string name="vivi_connect_remote_volume">Remote volume</string>
+    <string name="vivi_connect_scanning">Scanning local Wi-Fi for ViviMusic devices…</string>
+    <string name="vivi_connect_none_found">No ViviMusic devices found on this Wi-Fi yet</string>
+    <string name="vivi_connect_manual_connect">Connect via IP:Port</string>
+    <string name="vivi_connect_this_device">This device (Hosting)</string>
+    <string name="vivi_connect_connect">Connect</string>
+
+    <!-- Pure Music Filter & Blocked Artists -->
+    <string name="pure_music_mode">Pure Music Mode (Spotify Mode)</string>
+    <string name="pure_music_mode_desc">Block 30-min YouTube compilations, lyric videos, AI/unofficial covers, and non-studio uploads across Search, Home, Library &amp; Auto-Queue</string>
+    <string name="pure_music_block_speed_edits">Block slowed, sped-up &amp; nightcore edits</string>
+    <string name="pure_music_block_covers">Block lyric videos, AI &amp; unofficial covers</string>
+    <string name="pure_music_allow_official_remixes_live">Keep official artist Remixes &amp; Live versions</string>
+    <string name="pure_music_blocked_artists">Blocked artists &amp; uploaders</string>
+    <string name="pure_music_blocked_artists_count">%1$d blocked</string>
+    <string name="pure_music_no_blocked_artists">No blocked artists or uploaders yet</string>
+    <string name="pure_music_unblock">Unblock</string>
+    <string name="dont_play_this_artist">Don\'t play this artist</string>
+    <string name="blocked_artist_toast">Blocked "%1$s" from playback &amp; feeds</string>
 </resources>
+

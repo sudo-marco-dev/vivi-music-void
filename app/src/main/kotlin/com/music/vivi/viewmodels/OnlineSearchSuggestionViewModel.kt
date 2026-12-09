@@ -61,8 +61,7 @@ constructor(
                             val parsedItem = if (parsedUrl != null) fetchParsedUrlItem(parsedUrl) else null
                             
                             val result = if (parsedUrl != null) null else YouTube.searchSuggestions(query).getOrNull()
-                            val hideExplicit = context.dataStore.get(HideExplicitKey, false)
-                            val hideVideoSongs = context.dataStore.get(HideVideoSongsKey, false)
+                            val config = com.music.vivi.utils.PureMusicFilter.getConfig(context)
 
                             database
                                 .searchHistory(query)
@@ -76,32 +75,38 @@ constructor(
                                             ?.filter { suggestionQuery ->
                                                 history.none { it.query == suggestionQuery }
                                             }.orEmpty(),
-                                        items = listOfNotNull(parsedItem) +
-                                        result
-                                            ?.recommendedItems
-                                            ?.distinctBy { it.id }
-                                            ?.filter { it.id != parsedItem?.id }
-                                            ?.filterExplicit(hideExplicit)
-                                            ?.filterVideoSongs(hideVideoSongs)
-                                            .orEmpty(),
+                                        items = listOfNotNull(parsedItem?.takeIf { com.music.vivi.utils.PureMusicFilter.isItemAllowed(it, config) }) +
+                                        com.music.vivi.utils.PureMusicFilter.filterYTItems(
+                                            result
+                                                ?.recommendedItems
+                                                ?.distinctBy { it.id }
+                                                ?.filter { it.id != parsedItem?.id }
+                                                .orEmpty(),
+                                            config,
+                                        ),
                                         isFromLink = parsedUrl != null
                                     )
                                 }
                         }
                     },
-                context.dataStore.data
-                    .map { prefs ->
-                        val ids = prefs[com.music.vivi.constants.SearchListenHistoryKey]?.split(",")?.filter { it.isNotEmpty() } ?: emptyList()
-                        ids.take(9).mapNotNull { id ->
-                            database.getSongByIdBlocking(id)?.let { song ->
-                                EventWithSong(
-                                    com.music.vivi.db.entities.Event(songId = id, timestamp = java.time.LocalDateTime.now(), playTime = 0),
-                                    song
-                                )
+                kotlinx.coroutines.flow.combine(
+                    context.dataStore.data
+                        .map { prefs ->
+                            val ids = prefs[com.music.vivi.constants.SearchListenHistoryKey]?.split(",")?.filter { it.isNotEmpty() } ?: emptyList()
+                            ids.take(9).mapNotNull { id ->
+                                database.getSongByIdBlocking(id)?.let { song ->
+                                    EventWithSong(
+                                        com.music.vivi.db.entities.Event(songId = id, timestamp = java.time.LocalDateTime.now(), playTime = 0),
+                                        song
+                                    )
+                                }
                             }
                         }
-                    }
-                    .flowOn(kotlinx.coroutines.Dispatchers.IO)
+                        .flowOn(kotlinx.coroutines.Dispatchers.IO),
+                    com.music.vivi.utils.PureMusicFilter.observeConfig(context),
+                ) { events, config ->
+                    events.filter { com.music.vivi.utils.PureMusicFilter.isSongAllowed(it.song, config) }
+                }
             ) { state, recentEvents ->
                 state.copy(recentEvents = recentEvents)
             }.collect {

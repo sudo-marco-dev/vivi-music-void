@@ -171,6 +171,13 @@ fun ContentSettings(
     val (contentCountry, onContentCountryChange) = rememberPreference(key = ContentCountryKey, defaultValue = SYSTEM_DEFAULT)
     val (hideExplicit, onHideExplicitChange) = rememberPreference(key = HideExplicitKey, defaultValue = false)
     val (hideVideoSongs, onHideVideoSongsChange) = rememberPreference(key = HideVideoSongsKey, defaultValue = false)
+    val (pureMusicMode, onPureMusicModeChange) = rememberPreference(key = com.music.vivi.constants.PureMusicModeKey, defaultValue = true)
+    val (pureBlockSpeedEdits, onPureBlockSpeedEditsChange) = rememberPreference(key = com.music.vivi.constants.PureMusicBlockSpeedEditsKey, defaultValue = true)
+    val (pureBlockCovers, onPureBlockCoversChange) = rememberPreference(key = com.music.vivi.constants.PureMusicBlockCoversKey, defaultValue = true)
+    val (pureAllowRemixesLive, onPureAllowRemixesLiveChange) = rememberPreference(key = com.music.vivi.constants.PureMusicAllowOfficialRemixesLiveKey, defaultValue = true)
+    val (blockedArtistIds, _) = rememberPreference(key = com.music.vivi.constants.BlockedArtistIdsKey, defaultValue = emptySet())
+    val (blockedArtistNames, _) = rememberPreference(key = com.music.vivi.constants.BlockedArtistNamesKey, defaultValue = emptySet())
+    var showBlockedArtistsDialog by rememberSaveable { mutableStateOf(false) }
 
     val (hideYoutubeShorts, onHideYoutubeShortsChange) = rememberPreference(key = HideYoutubeShortsKey, defaultValue = false)
     val (showArtistDescription, onShowArtistDescriptionChange) = rememberPreference(key = ShowArtistDescriptionKey, defaultValue = true)
@@ -397,6 +404,78 @@ fun ContentSettings(
             valueText = {
                 LanguageCodeToName.getOrElse(it) { stringResource(R.string.system_default) }
             }
+        )
+    }
+
+    if (showBlockedArtistsDialog) {
+        AlertDialog(
+            onDismissRequest = { showBlockedArtistsDialog = false },
+            title = { Text(stringResource(R.string.pure_music_blocked_artists)) },
+            text = {
+                val names = blockedArtistNames.sortedBy { it.lowercase() }
+                if (names.isEmpty() && blockedArtistIds.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.pure_music_no_blocked_artists),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        names.forEach { name ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(
+                                    onClick = {
+                                        scope.launch {
+                                            com.music.vivi.utils.PureMusicFilter.unblockArtistName(context, name)
+                                        }
+                                    },
+                                ) {
+                                    Text(stringResource(R.string.pure_music_unblock))
+                                }
+                            }
+                        }
+                        if (names.isEmpty() && blockedArtistIds.isNotEmpty()) {
+                            blockedArtistIds.forEach { id ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        text = id,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            scope.launch {
+                                                com.music.vivi.utils.PureMusicFilter.unblockArtist(context, id, isId = true)
+                                            }
+                                        },
+                                    ) {
+                                        Text(stringResource(R.string.pure_music_unblock))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showBlockedArtistsDialog = false }) {
+                    Text(stringResource(R.string.dismiss))
+                }
+            },
         )
     }
 
@@ -731,6 +810,104 @@ fun ContentSettings(
                         )
                     },
                     onClick = { onHideYoutubeShortsChange(!hideYoutubeShorts) }
+                ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.music_note),
+                    title = { Text(stringResource(R.string.pure_music_mode)) },
+                    description = { Text(stringResource(R.string.pure_music_mode_desc)) },
+                    searchKey = R.string.pure_music_mode,
+                    trailingContent = {
+                        Switch(
+                            checked = pureMusicMode,
+                            onCheckedChange = onPureMusicModeChange,
+                            thumbContent = {
+                                Icon(
+                                    painter = painterResource(
+                                        id = if (pureMusicMode) R.drawable.check else R.drawable.close
+                                    ),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize)
+                                )
+                            }
+                        )
+                    },
+                    onClick = { onPureMusicModeChange(!pureMusicMode) }
+                ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.speed),
+                    title = { Text(stringResource(R.string.pure_music_block_speed_edits)) },
+                    searchKey = R.string.pure_music_block_speed_edits,
+                    trailingContent = {
+                        Switch(
+                            checked = pureBlockSpeedEdits,
+                            enabled = pureMusicMode,
+                            onCheckedChange = onPureBlockSpeedEditsChange,
+                            thumbContent = {
+                                Icon(
+                                    painter = painterResource(
+                                        id = if (pureBlockSpeedEdits) R.drawable.check else R.drawable.close
+                                    ),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize)
+                                )
+                            }
+                        )
+                    },
+                    onClick = { if (pureMusicMode) onPureBlockSpeedEditsChange(!pureBlockSpeedEdits) }
+                ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.lyrics),
+                    title = { Text(stringResource(R.string.pure_music_block_covers)) },
+                    searchKey = R.string.pure_music_block_covers,
+                    trailingContent = {
+                        Switch(
+                            checked = pureBlockCovers,
+                            enabled = pureMusicMode,
+                            onCheckedChange = onPureBlockCoversChange,
+                            thumbContent = {
+                                Icon(
+                                    painter = painterResource(
+                                        id = if (pureBlockCovers) R.drawable.check else R.drawable.close
+                                    ),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize)
+                                )
+                            }
+                        )
+                    },
+                    onClick = { if (pureMusicMode) onPureBlockCoversChange(!pureBlockCovers) }
+                ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.album),
+                    title = { Text(stringResource(R.string.pure_music_allow_official_remixes_live)) },
+                    searchKey = R.string.pure_music_allow_official_remixes_live,
+                    trailingContent = {
+                        Switch(
+                            checked = pureAllowRemixesLive,
+                            enabled = pureMusicMode,
+                            onCheckedChange = onPureAllowRemixesLiveChange,
+                            thumbContent = {
+                                Icon(
+                                    painter = painterResource(
+                                        id = if (pureAllowRemixesLive) R.drawable.check else R.drawable.close
+                                    ),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize)
+                                )
+                            }
+                        )
+                    },
+                    onClick = { if (pureMusicMode) onPureAllowRemixesLiveChange(!pureAllowRemixesLive) }
+                ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.block),
+                    title = { Text(stringResource(R.string.pure_music_blocked_artists)) },
+                    description = {
+                        val totalBlocked = maxOf(blockedArtistNames.size, blockedArtistIds.size)
+                        Text(stringResource(R.string.pure_music_blocked_artists_count, totalBlocked))
+                    },
+                    searchKey = R.string.pure_music_blocked_artists,
+                    onClick = { showBlockedArtistsDialog = true }
                 ),
                 Material3SettingsItem(
                     icon = painterResource(R.drawable.energy_savings_leaf),
