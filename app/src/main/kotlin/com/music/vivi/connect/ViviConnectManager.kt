@@ -25,7 +25,7 @@ import com.music.vivi.extensions.metadata
 import com.music.vivi.extensions.toMediaItem
 import com.music.vivi.models.MediaMetadata
 import com.music.vivi.playback.queues.ListQueue
-import com.music.vivi.ui.desktop.DesktopModeDetector
+import com.music.vivi.ui.desktop.isSamsungDexMode
 import com.music.vivi.utils.PureMusicFilter
 import com.music.vivi.utils.dataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -90,7 +90,10 @@ class ViviConnectManager @Inject constructor(
     @Volatile
     private var trustedDeviceIds: Set<String> = emptySet()
 
-    private val _isHostEnabled = MutableStateFlow(DesktopModeDetector.isDesktopDevice(context))
+    private fun isDesktopHost(): Boolean =
+        isSamsungDexMode(context) || context.resources.configuration.smallestScreenWidthDp >= 600
+
+    private val _isHostEnabled = MutableStateFlow(isDesktopHost())
     val isHostEnabled: StateFlow<Boolean> = _isHostEnabled.asStateFlow()
 
     private val _isHostRunning = MutableStateFlow(false)
@@ -142,7 +145,7 @@ class ViviConnectManager @Inject constructor(
             }
             selfDeviceId = storedId
 
-            val isDesktopHint = DesktopModeDetector.isDesktopDevice(context)
+            val isDesktopHint = isDesktopHost()
             val hostPref = prefs[ViviConnectHostEnabledKey] ?: isDesktopHint
             _isHostEnabled.value = hostPref
             _deviceName.value = prefs[ViviConnectDeviceNameKey]?.takeIf { it.isNotBlank() }
@@ -173,7 +176,7 @@ class ViviConnectManager @Inject constructor(
                 .map { prefs ->
                     ViviConnectDefaults.computeAccountFingerprint(
                         email = prefs[AccountEmailKey],
-                        handle = prefs[AccountChannelHandleKey],
+                        channelHandle = prefs[AccountChannelHandleKey],
                     )
                 }
                 .distinctUntilChanged()
@@ -234,7 +237,7 @@ class ViviConnectManager @Inject constructor(
         val s = server ?: return
         val h = serviceHost ?: return
         if (!_isHostRunning.value || _isControllingRemote.value) return
-        val deviceType = if (DesktopModeDetector.isDesktopDevice(context)) "DESKTOP" else "PHONE"
+        val deviceType = if (isDesktopHost()) "DESKTOP" else "PHONE"
         scope.launch(Dispatchers.Main) {
             val snap = h.buildSnapshot(
                 deviceId = selfDeviceId,
@@ -388,7 +391,7 @@ class ViviConnectManager @Inject constructor(
 
     private suspend fun startHostInternal() {
         if (server != null && _isHostRunning.value) return
-        val deviceType = if (DesktopModeDetector.isDesktopDevice(context)) "DESKTOP" else "PHONE"
+        val deviceType = if (isDesktopHost()) "DESKTOP" else "PHONE"
 
         val srv = ViviConnectServer(
             scope = scope,
@@ -427,7 +430,7 @@ class ViviConnectManager @Inject constructor(
 
     private fun restartAdvertising() {
         val port = server?.listeningPort ?: return
-        val deviceType = if (DesktopModeDetector.isDesktopDevice(context)) "DESKTOP" else "PHONE"
+        val deviceType = if (isDesktopHost()) "DESKTOP" else "PHONE"
         discovery?.startAdvertising(_deviceName.value, deviceType, port)
     }
 

@@ -68,7 +68,7 @@ constructor(
                                     firstArtistKey
                                 },
                             config,
-                        ).filterIsInstance(),
+                        ).filterIsInstance<com.music.innertube.models.AlbumItem>(),
                     )
             }.onFailure {
                 reportException(it)

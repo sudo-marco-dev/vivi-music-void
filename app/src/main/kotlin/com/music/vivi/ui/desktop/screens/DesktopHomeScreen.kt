@@ -282,9 +282,7 @@ fun DesktopHomeScreen(
             homeSections.forEach { section ->
                 when (section) {
                     HomeSection.SpeedDial -> {
-                        val dialItems = remember(speedDialItems, speedDialCols) {
-                            speedDialItems.take(speedDialCols * 2)
-                        }
+                        val dialItems = speedDialItems.take(speedDialCols * 2)
                         if (dialItems.isNotEmpty()) {
                             item(key = "desktop_speed_dial", contentType = "speed_dial") {
                                 Column(

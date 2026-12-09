@@ -241,6 +241,8 @@ fun ChartsScreen(
                     }
                 }
             } else {
+                val trendingLabel = stringResource(R.string.trending)
+                val chartsLabel = stringResource(R.string.charts)
                 LazyColumn(
                     state = lazyListState,
                     contentPadding = LocalPlayerAwareWindowInsets.current
@@ -423,8 +425,8 @@ fun ChartsScreen(
 
                         if (sectionOtherItems.isNotEmpty()) {
                             val sectionTitle = when (section.title) {
-                                "Trending" -> stringResource(R.string.trending)
-                                else -> section.title.ifEmpty { stringResource(R.string.charts) }
+                                "Trending" -> trendingLabel
+                                else -> section.title.ifEmpty { chartsLabel }
                             }
                             if (isDesktop) {
                                 item(key = "desktop_other_${section.title}") {

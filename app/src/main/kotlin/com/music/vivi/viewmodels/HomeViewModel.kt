@@ -759,7 +759,7 @@ class HomeViewModel @Inject constructor(
             launch(Dispatchers.IO) {
                 YouTube.explore().onSuccess { page ->
                     explorePage.value = page.copy(
-                        newReleaseAlbums = com.music.vivi.utils.PureMusicFilter.filterYTItems(page.newReleaseAlbums, config).filterIsInstance()
+                        newReleaseAlbums = com.music.vivi.utils.PureMusicFilter.filterYTItems(page.newReleaseAlbums, config).filterIsInstance<com.music.innertube.models.AlbumItem>()
                     )
                 }.onFailure { reportException(it) }
             }
